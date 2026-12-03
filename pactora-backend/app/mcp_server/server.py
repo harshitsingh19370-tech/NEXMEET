@@ -1,5 +1,5 @@
 """
-NEXMEET MCP Server — built with the official Python MCP SDK (FastMCP).
+NAXMEET MCP Server — built with the official Python MCP SDK (FastMCP).
 Exposes 5 nexmeet:// resources, 9 tools, and 2 prompts over Streamable HTTP and STDIO.
 """
 import json
@@ -14,7 +14,7 @@ from app.mcp_server.context import require_mcp_user, require_write_permission
 from app.mcp_server.security import record_mcp_audit, verify_meeting_access
 from app.models import ActionItem, AgentSession, MCPApprovalRequest, Meeting, MoM, TranscriptSegment
 
-mcp = MCPServer("NEXMEET MCP Server")
+mcp = MCPServer("NAXMEET MCP Server")
 
 
 # ============================================================
@@ -153,7 +153,7 @@ async def resource_meeting_decisions(meeting_id: str) -> str:
 
 @mcp.tool()
 async def search_meetings(query: str = "", limit: int = 10) -> Dict[str, Any]:
-    """Search authorized NEXMEET meetings by title or provider."""
+    """Search authorized NAXMEET meetings by title or provider."""
     user = require_mcp_user()
     limit = max(1, min(limit, 50))
     async with AsyncSessionLocal() as db:
@@ -431,7 +431,7 @@ async def create_followup_task(
         return {
             "status": "pending_approval",
             "approval_id": str(approval.id),
-            "message": "Follow-up task queued for explicit user approval in NEXMEET Settings > MCP Integrations.",
+            "message": "Follow-up task queued for explicit user approval in NAXMEET Settings > MCP Integrations.",
         }
 
 
@@ -482,9 +482,9 @@ async def schedule_followup_meeting(
 
 @mcp.prompt()
 def pre_meeting_brief(topic: str) -> str:
-    """Prompt template to prepare a pre-meeting brief using NEXMEET search_meeting_context."""
+    """Prompt template to prepare a pre-meeting brief using NAXMEET search_meeting_context."""
     return (
-        f"Search prior NEXMEET meetings for '{topic}' using search_meeting_context, "
+        f"Search prior NAXMEET meetings for '{topic}' using search_meeting_context, "
         "summarize open action items and past decisions with timestamps, and highlight unresolved blockers."
     )
 

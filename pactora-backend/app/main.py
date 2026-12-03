@@ -1,5 +1,5 @@
 """
-PACTORA Backend — FastAPI Main Application
+NAXMEET Backend — FastAPI Main Application
 """
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket
@@ -27,17 +27,17 @@ mcp_http_app = nexmeet_mcp.streamable_http_app()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("NEXMEET / PACTORA backend starting up...")
+    logger.info("NAXMEET backend starting up...")
     await create_tables()
     logger.info("Database tables verified.")
     async with nexmeet_mcp.session_manager.run():
         yield
-    logger.info("NEXMEET / PACTORA backend shutting down...")
+    logger.info("NAXMEET backend shutting down...")
     await close_redis()
 
 
 app = FastAPI(
-    title="PACTORA API",
+    title="NAXMEET API",
     description="Multilingual AI Meeting Companion — Backend API",
     version="2.1.0",
     lifespan=lifespan,
@@ -72,6 +72,8 @@ async def mcp_auth_middleware(request: Request, call_next):
         try:
             async with AsyncSessionLocal() as db:
                 user, mcp_tok = await authenticate_mcp_bearer(token, db)
+                if user.role not in ("admin", "developer"):
+                    return JSONResponse(status_code=403, content={"detail": "Developer or Administrator privileges required"})
         except Exception as exc:
             status_code = getattr(exc, "status_code", 401)
             detail = getattr(exc, "detail", "Unauthorized MCP request")
@@ -95,8 +97,8 @@ async def websocket_meeting(websocket: WebSocket, meeting_id: str):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "NEXMEET / PACTORA API", "version": "2.1.0"}
+    return {"status": "ok", "service": "NAXMEET API", "version": "2.1.0"}
 
 
-# Mount NEXMEET MCP Server (Streamable HTTP at /mcp)
+# Mount NAXMEET MCP Server (Streamable HTTP at /mcp)
 app.mount("/", mcp_http_app)

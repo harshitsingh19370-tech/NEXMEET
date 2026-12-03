@@ -36,3 +36,26 @@ async def get_db() -> AsyncSession:
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if _is_sqlite:
+            from sqlalchemy import text
+            migrations = [
+                ("meetings", "lifecycle_state", "VARCHAR(50) DEFAULT 'CREATED'"),
+                ("meetings", "failure_reason", "TEXT"),
+                ("meetings", "target_language", "VARCHAR(16) DEFAULT 'en'"),
+                ("agent_sessions", "provider_bot_id", "VARCHAR(255)"),
+                ("agent_sessions", "last_error", "TEXT"),
+                ("transcript_segments", "language_detected", "VARCHAR(20)"),
+                ("transcript_segments", "provider_event_id", "VARCHAR(255)"),
+                ("transcript_segments", "target_language", "VARCHAR(16)"),
+                ("transcript_segments", "translated_text", "TEXT"),
+                ("transcript_segments", "translation_status", "VARCHAR(32) DEFAULT 'pending'"),
+                ("transcript_segments", "translation_error", "TEXT"),
+                ("transcript_segments", "translation_latency_ms", "INTEGER"),
+                ("transcript_segments", "tts_latency_ms", "INTEGER"),
+                ("transcript_segments", "audio_languages", "JSON DEFAULT '[]'"),
+            ]
+            for table, col, col_type in migrations:
+                cols = await conn.execute(text(f"PRAGMA table_info({table})"))
+                existing = {row[1] for row in cols.fetchall()}
+                if col not in existing:
+                    await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))

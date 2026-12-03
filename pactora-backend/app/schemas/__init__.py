@@ -21,6 +21,7 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    user: Optional["UserOut"] = None
 
 
 class RefreshRequest(BaseModel):
@@ -50,6 +51,11 @@ class UserUpdate(BaseModel):
 class MeetingCreate(BaseModel):
     meeting_url: str
     title: Optional[str] = "Untitled Meeting"
+    target_language: Optional[str] = None
+
+
+class MeetingLanguageUpdate(BaseModel):
+    target_language: str
 
 
 class MeetingOut(BaseModel):
@@ -60,7 +66,10 @@ class MeetingOut(BaseModel):
     title: str
     host_user_id: uuid.UUID
     status: str
+    lifecycle_state: str = "CREATED"
+    failure_reason: Optional[str] = None
     consent_status: str
+    target_language: str = "en"
     start_time: Optional[datetime]
     end_time: Optional[datetime]
     created_at: datetime
@@ -71,6 +80,8 @@ class MeetingOut(BaseModel):
 
 class AgentStatusOut(BaseModel):
     agent_status: str
+    provider_bot_id: Optional[str] = None
+    last_error: Optional[str] = None
     heartbeat_at: Optional[datetime]
     capture_gap: bool
     gap_start: Optional[datetime]
@@ -90,8 +101,17 @@ class TranscriptSegmentOut(BaseModel):
     speaker_id: str
     speaker_name: str
     source_language: str
+    language_detected: Optional[str] = None
+    provider_event_id: Optional[str] = None
     source_text: str
     translations: Dict[str, str]
+    target_language: Optional[str] = None
+    translated_text: Optional[str] = None
+    translation_status: str = "pending"
+    translation_error: Optional[str] = None
+    translation_latency_ms: Optional[int] = None
+    tts_latency_ms: Optional[int] = None
+    audio_languages: List[str] = []
     confidence: float
     is_final: bool
 
@@ -109,6 +129,48 @@ class ChatResponse(BaseModel):
     answer: str
     source_segments: List[Dict[str, Any]]
     has_context: bool
+    error: Optional[str] = None
+    message_id: Optional[str] = None
+
+
+class ParticipantPreferenceUpdate(BaseModel):
+    audio_language: Optional[str] = None
+    caption_language: Optional[str] = None
+    audio_mode: Optional[str] = None
+    original_audio_enabled: Optional[bool] = None
+    translated_audio_enabled: Optional[bool] = None
+    is_muted: Optional[bool] = None
+    captions_visible: Optional[bool] = None
+
+
+class ParticipantPreferenceOut(BaseModel):
+    id: uuid.UUID
+    meeting_id: uuid.UUID
+    user_id: uuid.UUID
+    audio_language: str
+    caption_language: str
+    audio_mode: str
+    original_audio_enabled: bool
+    translated_audio_enabled: bool
+    is_muted: bool
+    captions_visible: bool
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ChatMessageOut(BaseModel):
+    id: uuid.UUID
+    role: str
+    content: str
+    has_context: bool
+    source_segments: List[Dict[str, Any]]
+    error_message: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
 
 
 # ---- Catch-up Schemas ----

@@ -1,7 +1,7 @@
 """
 STDIO entrypoint for local MCP clients (e.g. Claude Desktop, Cursor).
 Usage:
-  NEXMEET_USER_EMAIL=you@example.com python -m app.mcp_server.stdio_runner
+  NAXMEET_USER_EMAIL=you@example.com python -m app.mcp_server.stdio_runner
 """
 import asyncio
 import os
@@ -16,14 +16,14 @@ from app.models import User
 
 
 async def _bind_stdio_user() -> None:
-    email = os.environ.get("NEXMEET_USER_EMAIL", "").strip()
+    email = os.environ.get("NAXMEET_USER_EMAIL", "").strip()
     if not email:
-        raise RuntimeError("NEXMEET_USER_EMAIL environment variable is required for STDIO MCP mode.")
+        raise RuntimeError("NAXMEET_USER_EMAIL environment variable is required for STDIO MCP mode.")
     async with AsyncSessionLocal() as db:
         res = await db.execute(select(User).where(User.email == email))
         user = res.scalar_one_or_none()
         if not user:
-            raise RuntimeError(f"User not found for NEXMEET_USER_EMAIL={email}")
+            raise RuntimeError(f"User not found for NAXMEET_USER_EMAIL={email}")
         current_mcp_user.set(user)
 
 

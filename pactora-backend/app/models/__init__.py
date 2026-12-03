@@ -47,8 +47,11 @@ class Meeting(Base):
     title: Mapped[str] = mapped_column(String(500), default="Untitled Meeting")
     host_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=True)
-    status: Mapped[str] = mapped_column(String(50), default="pending")  # pending | active | ended
+    status: Mapped[str] = mapped_column(String(50), default="pending")  # pending | active | ended | failed
+    lifecycle_state: Mapped[str] = mapped_column(String(50), default="CREATED")
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     consent_status: Mapped[str] = mapped_column(String(50), default="pending")  # pending | granted | denied
+    target_language: Mapped[str] = mapped_column(String(16), default="en")
     start_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     end_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -69,7 +72,8 @@ class AgentSession(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=False, unique=True)
     agent_status: Mapped[str] = mapped_column(String(50), default="initializing")
-    # initializing | connecting | connected | reconnecting | gap | disconnected | ended
+    provider_bot_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     retries: Mapped[int] = mapped_column(Integer, default=0)
     capture_gap: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -91,13 +95,52 @@ class TranscriptSegment(Base):
     speaker_id: Mapped[str] = mapped_column(String(100), default="unknown")
     speaker_name: Mapped[str] = mapped_column(String(255), default="Speaker")
     source_language: Mapped[str] = mapped_column(String(10), default="en")
+    language_detected: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    provider_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     source_text: Mapped[str] = mapped_column(Text, nullable=False)
     translations: Mapped[dict] = mapped_column(JSON, default={})
+    target_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    translated_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translation_status: Mapped[str] = mapped_column(String(32), default="pending")  # pending | translating | completed | failed
+    translation_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translation_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tts_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    audio_languages: Mapped[list] = mapped_column(JSON, default=[])
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
     is_final: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     meeting: Mapped["Meeting"] = relationship("Meeting", back_populates="segments")
+
+
+class MeetingChatMessage(Base):
+    __tablename__ = "meeting_chat_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)  # user | assistant
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    has_context: Mapped[bool] = mapped_column(Boolean, default=True)
+    source_segments: Mapped[list] = mapped_column(JSON, default=[])
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class MeetingParticipantPreference(Base):
+    __tablename__ = "meeting_participant_preferences"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    audio_language: Mapped[str] = mapped_column(String(16), default="en")
+    caption_language: Mapped[str] = mapped_column(String(16), default="en")
+    audio_mode: Mapped[str] = mapped_column(String(32), default="translated_captions")  # original | translated | original_captions | translated_captions
+    original_audio_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    translated_audio_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_muted: Mapped[bool] = mapped_column(Boolean, default=False)
+    captions_visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class CatchUpSummary(Base):

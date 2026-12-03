@@ -58,7 +58,7 @@ class AuthService:
 
         access_token = create_access_token({"sub": str(user.id)})
         refresh_token = create_refresh_token({"sub": str(user.id)})
-        return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+        return TokenResponse(access_token=access_token, refresh_token=refresh_token, user=user)
 
     @staticmethod
     async def refresh(refresh_token: str, db: AsyncSession) -> TokenResponse:
@@ -72,4 +72,4 @@ class AuthService:
             raise HTTPException(status_code=401, detail="User not found")
         access_token = create_access_token({"sub": str(user.id)})
         new_refresh_token = create_refresh_token({"sub": str(user.id)})
-        return TokenResponse(access_token=access_token, refresh_token=new_refresh_token)
+        return TokenResponse(access_token=access_token, refresh_token=new_refresh_token, user=user)

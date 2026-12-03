@@ -17,15 +17,25 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     LLM_PROVIDER: str = "mock"
+    LLM_MODEL: str = ""
 
     # STT
     DEEPGRAM_API_KEY: str = ""
     STT_PROVIDER: str = "mock"
 
-    # Translation
+    # Translation & Voice Bridge
     DEEPL_API_KEY: str = ""
     GOOGLE_TRANSLATE_KEY: str = ""
+    GOOGLE_TRANSLATE_API_KEY: str = ""
     TRANSLATION_PROVIDER: str = "mock"
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_TRANSLATION_ENABLED: bool = False
+    ELEVENLABS_VOICE_ID: str = "JBFqnCBsd6RMkjVDRZzb"
+    ELEVENLABS_MODEL_ID: str = "eleven_multilingual_v2"
+
+    @property
+    def google_translate_api_key(self) -> str:
+        return self.GOOGLE_TRANSLATE_API_KEY or self.GOOGLE_TRANSLATE_KEY
 
     # Meeting
     ZOOM_CLIENT_ID: str = ""
@@ -33,6 +43,7 @@ class Settings(BaseSettings):
     ZOOM_BOT_TOKEN: str = ""
     RECALL_API_KEY: str = ""
     RECALL_REGION: str = "us-west-2"
+    RECALL_WEBHOOK_SECRET: str = ""
     PUBLIC_WEBHOOK_BASE_URL: str = ""
     MEETING_PROVIDER: str = "mock"
 

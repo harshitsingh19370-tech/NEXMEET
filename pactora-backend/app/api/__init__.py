@@ -4,16 +4,18 @@ API Routes — Auth, Users, Meetings, Transcript, Chat, MoM, Actions
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
+from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
 from app.database import get_db
-from app.models import User, Meeting, AgentSession, TranscriptSegment, MoM, ActionItem, AuditEvent
+from app.models import User, Meeting, AgentSession, TranscriptSegment, MoM, ActionItem, AuditEvent, MeetingChatMessage, MeetingParticipantPreference
 from app.schemas import (
     UserRegister, UserLogin, TokenResponse, RefreshRequest, UserOut, UserUpdate,
-    MeetingCreate, MeetingOut, MeetingWithAgentOut, AgentStatusOut,
-    TranscriptSegmentOut, ChatRequest, ChatResponse,
+    MeetingCreate, MeetingLanguageUpdate, MeetingOut, MeetingWithAgentOut, AgentStatusOut,
+    TranscriptSegmentOut, ChatRequest, ChatResponse, ChatMessageOut,
+    ParticipantPreferenceUpdate, ParticipantPreferenceOut,
     CatchUpRequest, CatchUpOut, MoMOut, MoMUpdate, ActionItemOut, ActionItemUpdate,
 )
 from app.services.auth_service import AuthService
@@ -63,8 +65,11 @@ async def update_me(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if data.name:
-        current_user.name = data.name
+    if data.name is not None:
+        cleaned_name = data.name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=422, detail="Name cannot be empty")
+        current_user.name = cleaned_name
     if data.preferred_language:
         current_user.preferred_language = data.preferred_language
     await db.commit()
@@ -184,6 +189,226 @@ async def grant_consent(
     return {"consent_status": meeting.consent_status}
 
 
+@meeting_router.patch("/{meeting_id}/language")
+async def update_meeting_language(
+    meeting_id: uuid.UUID,
+    data: MeetingLanguageUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.translation_service import normalize_lang_code
+    meeting = await MeetingService.get_meeting(meeting_id, current_user.id, db)
+    meeting.target_language = normalize_lang_code(data.target_language)
+    await db.commit()
+    await db.refresh(meeting)
+    return {"target_language": meeting.target_language}
+
+
+@meeting_router.post("/{meeting_id}/retranslate")
+async def retranslate_meeting_segments(
+    meeting_id: uuid.UUID,
+    target_language: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.translation_service import translate_segment_text, normalize_lang_code
+    from app.services.elevenlabs_service import is_audio_language_supported, synthesize_translated_audio
+    from app.websocket.manager import manager
+
+    meeting = await MeetingService.get_meeting(meeting_id, current_user.id, db)
+    tgt = normalize_lang_code(target_language or meeting.target_language or "en")
+    if target_language:
+        meeting.target_language = tgt
+
+    res = await db.execute(
+        select(TranscriptSegment)
+        .where(TranscriptSegment.meeting_id == meeting_id, TranscriptSegment.is_final == True)
+        .order_by(TranscriptSegment.sequence_no)
+    )
+    segments = list(res.scalars().all())
+
+    updated_count = 0
+    failed_count = 0
+    for seg in segments:
+        tr = await translate_segment_text(seg.source_text, seg.source_language, tgt)
+        seg.target_language = tr["target_language"]
+        seg.translated_text = tr["translated_text"]
+        seg.translation_status = tr["translation_status"]
+        seg.translation_error = tr["error"]
+        translations_map = dict(seg.translations or {})
+        if tr["translation_status"] == "completed" and tr["translated_text"]:
+            translations_map[tgt] = tr["translated_text"]
+            updated_count += 1
+            if is_audio_language_supported(tgt) and tgt != normalize_lang_code(seg.source_language):
+                synth = await synthesize_translated_audio(tr["translated_text"], tgt, str(seg.id), str(meeting_id))
+                if synth.get("ok"):
+                    aud_langs = list(seg.audio_languages or [])
+                    if tgt not in aud_langs:
+                        aud_langs.append(tgt)
+                    seg.audio_languages = aud_langs
+        else:
+            failed_count += 1
+        seg.translations = translations_map
+
+        await manager.broadcast_to_meeting(str(meeting_id), {
+            "type": "transcript_translation_updated",
+            "meeting_id": str(meeting_id),
+            "segment_id": str(seg.id),
+            "id": str(seg.id),
+            "sequence_no": seg.sequence_no,
+            "translated_text": seg.translated_text,
+            "target_language": seg.target_language,
+            "translations": seg.translations,
+            "translation_status": seg.translation_status,
+            "translation_error": seg.translation_error,
+            "audio_languages": seg.audio_languages or [],
+        })
+
+    await db.commit()
+    return {
+        "target_language": tgt,
+        "total": len(segments),
+        "updated": updated_count,
+        "failed": failed_count,
+    }
+
+
+@meeting_router.get("/{meeting_id}/preferences", response_model=ParticipantPreferenceOut)
+async def get_participant_preferences(
+    meeting_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.language_bridge_service import get_or_create_participant_preference
+    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
+    if not m_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    return await get_or_create_participant_preference(meeting_id, current_user.id, db)
+
+
+@meeting_router.patch("/{meeting_id}/preferences", response_model=ParticipantPreferenceOut)
+async def update_participant_preferences(
+    meeting_id: uuid.UUID,
+    data: ParticipantPreferenceUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.language_bridge_service import get_or_create_participant_preference
+    from app.services.translation_service import normalize_lang_code
+    from app.websocket.manager import manager
+
+    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
+    meeting = m_res.scalar_one_or_none()
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    pref = await get_or_create_participant_preference(meeting_id, current_user.id, db)
+    updates = data.model_dump(exclude_none=True)
+    if "audio_language" in updates:
+        updates["audio_language"] = normalize_lang_code(updates["audio_language"])
+    if "caption_language" in updates:
+        updates["caption_language"] = normalize_lang_code(updates["caption_language"])
+    for field, val in updates.items():
+        setattr(pref, field, val)
+
+    # Keep host meeting.target_language aligned with host caption_language if host updates it
+    if meeting.host_user_id == current_user.id and "caption_language" in updates:
+        meeting.target_language = updates["caption_language"]
+
+    await db.commit()
+    await db.refresh(pref)
+
+    await manager.broadcast_to_meeting(str(meeting_id), {
+        "type": "participant_language_updated",
+        "meeting_id": str(meeting_id),
+        "participant_id": str(current_user.id),
+        "audio_language": pref.audio_language,
+        "caption_language": pref.caption_language,
+        "audio_mode": pref.audio_mode,
+        "original_audio_enabled": pref.original_audio_enabled,
+        "translated_audio_enabled": pref.translated_audio_enabled,
+        "is_muted": pref.is_muted,
+        "captions_visible": pref.captions_visible,
+        "timestamp": datetime.utcnow().isoformat(),
+        "status": "updated",
+    })
+    return pref
+
+
+@meeting_router.get("/{meeting_id}/segments/{segment_id}/audio")
+async def get_segment_audio(
+    meeting_id: uuid.UUID,
+    segment_id: uuid.UUID,
+    lang: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.elevenlabs_service import get_cached_audio, synthesize_translated_audio
+    from app.services.language_bridge_service import get_or_create_participant_preference
+    from app.services.translation_service import normalize_lang_code, translate_segment_text
+
+    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
+    meeting = m_res.scalar_one_or_none()
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    # Verify participant has access (host or registered participant preference)
+    if meeting.host_user_id != current_user.id:
+        p_res = await db.execute(
+            select(MeetingParticipantPreference).where(
+                MeetingParticipantPreference.meeting_id == meeting_id,
+                MeetingParticipantPreference.user_id == current_user.id,
+            )
+        )
+        if not p_res.scalar_one_or_none():
+            raise HTTPException(status_code=403, detail="Not authorized for this meeting audio")
+
+    seg_res = await db.execute(
+        select(TranscriptSegment).where(
+            TranscriptSegment.id == segment_id,
+            TranscriptSegment.meeting_id == meeting_id,
+        )
+    )
+    seg = seg_res.scalar_one_or_none()
+    if not seg:
+        raise HTTPException(status_code=404, detail="Transcript segment not found")
+
+    if not lang:
+        pref = await get_or_create_participant_preference(meeting_id, current_user.id, db)
+        target_lang = normalize_lang_code(pref.audio_language)
+    else:
+        target_lang = normalize_lang_code(lang)
+
+    audio_bytes = get_cached_audio(str(segment_id), target_lang)
+    if audio_bytes is None:
+        text_for_tts = (seg.translations or {}).get(target_lang)
+        if not text_for_tts:
+            tr = await translate_segment_text(seg.source_text, seg.source_language, target_lang)
+            if tr["translation_status"] != "completed" or not tr["translated_text"]:
+                raise HTTPException(status_code=502, detail=tr.get("error") or "Translation unavailable")
+            text_for_tts = tr["translated_text"]
+        synth = await synthesize_translated_audio(text_for_tts, target_lang, str(segment_id), str(meeting_id))
+        if not synth.get("ok"):
+            raise HTTPException(status_code=502, detail=synth.get("error") or "ElevenLabs TTS failed")
+        audio_bytes = get_cached_audio(str(segment_id), target_lang)
+        if audio_bytes is None:
+            raise HTTPException(status_code=500, detail="Synthesized audio missing from cache")
+
+    return Response(content=audio_bytes, media_type="audio/mpeg")
+
+
+@meeting_router.get("/languages/supported")
+async def get_supported_languages():
+    from app.services.elevenlabs_service import ELEVENLABS_AUDIO_LANGUAGES, CAPTION_LANGUAGES
+    from app.services.translation_service import validate_translation_provider_config
+    return {
+        "audio_languages": ELEVENLABS_AUDIO_LANGUAGES,
+        "caption_languages": CAPTION_LANGUAGES,
+        "tts_model": "eleven_multilingual_v2",
+        "translation_provider": validate_translation_provider_config(),
+    }
+
+
 @meeting_router.post("/{meeting_id}/agent/join")
 async def request_agent_join(
     meeting_id: uuid.UUID,
@@ -220,21 +445,37 @@ async def request_agent_join(
         return {"status": "agent_joining", "mode": "mock", "meeting_id": str(meeting_id)}
 
     if dispatch_result["mode"] == "recall":
+        meeting.lifecycle_state = "JOIN_REQUESTED"
         agent_res = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
         agent = agent_res.scalar_one_or_none()
         if agent:
             agent.agent_status = "connecting"
-            await db.commit()
-        return {"status": "agent_joining", "mode": "recall", "bot_id": dispatch_result.get("bot_id"), "meeting_id": str(meeting_id)}
+            agent.provider_bot_id = dispatch_result.get("bot_id")
+            agent.last_error = None
+        await db.commit()
+        return {
+            "status": "agent_joining",
+            "lifecycle_state": "JOIN_REQUESTED",
+            "mode": "recall",
+            "bot_id": dispatch_result.get("bot_id"),
+            "meeting_id": str(meeting_id),
+        }
 
-    # Unconfigured real provider — never pretend a cloud bot is connected
+    # Unconfigured or failed real provider — never mark as active or completed
+    meeting.status = "failed"
+    meeting.lifecycle_state = "FAILED"
+    meeting.failure_reason = dispatch_result.get("message")
     agent_res = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
     agent = agent_res.scalar_one_or_none()
     if agent:
         agent.agent_status = "disconnected"
-        await db.commit()
+        agent.last_error = dispatch_result.get("message")
+    await db.commit()
     return {
-        "status": "unconfigured",
+        "status": "unconfigured" if dispatch_result["mode"] == "unconfigured" else "failed",
+        "lifecycle_state": "FAILED",
+        "error_code": dispatch_result.get("error_code", "PROVIDER_NOT_CONFIGURED"),
+        "missing_env": dispatch_result.get("missing_env", []),
         "mode": dispatch_result["mode"],
         "message": dispatch_result.get("message"),
         "meeting_id": str(meeting_id),
@@ -244,24 +485,118 @@ async def request_agent_join(
 @meeting_router.post("/{meeting_id}/webhooks/recall")
 async def recall_transcript_webhook(
     meeting_id: uuid.UUID,
-    payload: dict,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Ingest real-time speaker-diarized transcript chunks from Recall.ai."""
+    """
+    Ingest authenticated Recall.ai real-time webhooks:
+    - bot.status_change (lifecycle transitions)
+    - transcript.data / transcript.partial_data (real speaker-attributed audio transcripts)
+    """
     from sqlalchemy import func
-    from app.services.translation_service import translate_to_all
+    from app.services.provider_service import map_recall_status_to_lifecycle, verify_recall_webhook_signature
     from app.websocket.manager import manager
 
-    data = payload.get("data", {})
-    transcript = data.get("transcript", {})
-    words = transcript.get("words", [])
-    text = " ".join(w.get("text", "") for w in words).strip() or transcript.get("text", "").strip()
+    raw_body = await request.body()
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    if not verify_recall_webhook_signature(headers, raw_body):
+        raise HTTPException(status_code=401, detail="Invalid Recall.ai webhook signature")
+
+    payload = await request.json()
+    event_type = payload.get("event", "")
+    provider_event_id = headers.get("webhook-id") or payload.get("data", {}).get("id")
+
+    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
+    meeting = m_res.scalar_one_or_none()
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    agent_res = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
+    agent = agent_res.scalar_one_or_none()
+
+    # 1. Handle bot.status_change lifecycle events
+    if event_type == "bot.status_change":
+        status_data = payload.get("data", {}).get("data", {}) or payload.get("data", {})
+        recall_code = status_data.get("code", "")
+        sub_code = status_data.get("sub_code")
+        lifecycle = map_recall_status_to_lifecycle(recall_code)
+        meeting.lifecycle_state = lifecycle
+
+        now = datetime.utcnow()
+        if lifecycle in ("JOINED", "CAPTURING_AUDIO", "TRANSCRIBING"):
+            meeting.status = "active"
+            if agent:
+                agent.agent_status = "connected"
+                agent.heartbeat_at = now
+        elif lifecycle in ("JOIN_REQUESTED", "WAITING_FOR_ADMISSION"):
+            if agent:
+                agent.agent_status = "connecting"
+                agent.heartbeat_at = now
+        elif lifecycle == "FAILED":
+            meeting.status = "failed"
+            meeting.failure_reason = f"Bot failed ({recall_code}{': ' + sub_code if sub_code else ''})"
+            if agent:
+                agent.agent_status = "disconnected"
+                agent.last_error = meeting.failure_reason
+        elif lifecycle in ("COMPLETED", "LEFT"):
+            meeting.status = "ended"
+            meeting.end_time = now
+            if agent:
+                agent.agent_status = "ended"
+
+        await db.commit()
+        await manager.broadcast_to_meeting(str(meeting_id), {
+            "type": "agent_status",
+            "status": agent.agent_status if agent else "unknown",
+            "lifecycle_state": meeting.lifecycle_state,
+            "failure_reason": meeting.failure_reason,
+            "timestamp": now.isoformat(),
+        })
+        return {"ok": True, "lifecycle_state": meeting.lifecycle_state}
+
+    # 2. Stop accepting new audio once meeting is finalizing/ended/failed
+    if meeting.lifecycle_state in ("FINALIZING", "COMPLETED", "FAILED", "LEFT") or meeting.status == "ended":
+        return {"ok": True, "ignored": "session_closed"}
+
+    # 3. Extract transcript data (Recall.ai real-time transcript.data / transcript.partial_data)
+    data_obj = payload.get("data", {})
+    inner = data_obj.get("data", {})
+    words = inner.get("words") or data_obj.get("transcript", {}).get("words", [])
+    text = " ".join(w.get("text", "") for w in words).strip() or data_obj.get("transcript", {}).get("text", "").strip()
     if not text:
         return {"ok": True}
 
-    speaker = transcript.get("speaker", "Participant")
-    translations = await translate_to_all(text, "en", ["hi", "ta", "fr", "es"])
+    participant = inner.get("participant") or {}
+    raw_speaker = participant.get("name") or data_obj.get("transcript", {}).get("speaker")
+    speaker = raw_speaker.strip() if isinstance(raw_speaker, str) and raw_speaker.strip() else "Unknown speaker"
+    speaker_id = str(participant.get("id") or f"recall-{speaker.lower().replace(' ', '-')[:16]}")
+    language_detected = inner.get("language_code") or "en"
+    is_partial = event_type == "transcript.partial_data"
     now = datetime.utcnow()
+
+    if is_partial:
+        await manager.broadcast_to_meeting(str(meeting_id), {
+            "type": "partial_transcript",
+            "speaker_id": speaker_id,
+            "speaker_name": speaker,
+            "source_text": text,
+            "language_detected": language_detected,
+            "timestamp": now.isoformat(),
+        })
+        return {"ok": True, "partial": True}
+
+    # Idempotent deduplication by provider_event_id
+    if provider_event_id:
+        dup_res = await db.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.meeting_id == meeting_id,
+                TranscriptSegment.provider_event_id == str(provider_event_id),
+            )
+        )
+        if dup_res.scalar_one_or_none():
+            return {"ok": True, "deduplicated": True}
+
+    from app.services.language_bridge_service import route_segment_for_participants
 
     seq_res = await db.execute(
         select(func.max(TranscriptSegment.sequence_no)).where(TranscriptSegment.meeting_id == meeting_id)
@@ -272,33 +607,60 @@ async def recall_transcript_webhook(
         sequence_no=next_seq,
         start_time=now,
         end_time=now,
-        speaker_id=f"recall-{speaker.lower().replace(' ', '-')[:16]}",
+        speaker_id=speaker_id,
         speaker_name=speaker,
-        source_language="en",
+        source_language=language_detected,
+        language_detected=language_detected,
+        provider_event_id=str(provider_event_id) if provider_event_id else None,
         source_text=text,
-        translations=translations,
-        confidence=0.96,
+        translations={},
+        target_language=meeting.target_language or "en",
+        translated_text=None,
+        translation_status="translating",
+        translation_error=None,
+        confidence=0.95,
         is_final=True,
     )
     db.add(seg)
+    meeting.lifecycle_state = "TRANSCRIBING"
+    if agent:
+        agent.agent_status = "connected"
+        agent.heartbeat_at = now
     await db.commit()
     await db.refresh(seg)
 
+    bridge_res = await route_segment_for_participants(meeting, seg, db)
+
     await manager.broadcast_to_meeting(str(meeting_id), {
         "type": "transcript_segment",
+        "meeting_id": str(meeting_id),
+        "segment_id": str(seg.id),
         "id": str(seg.id),
         "sequence_no": next_seq,
+        "speaker": speaker,
         "speaker_id": seg.speaker_id,
         "speaker_name": speaker,
-        "source_language": "en",
+        "original_text": text,
         "source_text": text,
-        "translations": translations,
-        "confidence": 0.96,
+        "original_language": language_detected,
+        "source_language": language_detected,
+        "language_detected": language_detected,
+        "provider_event_id": seg.provider_event_id,
+        "translated_text": seg.translated_text,
+        "target_language": seg.target_language,
+        "translations": seg.translations or {},
+        "translation_status": seg.translation_status,
+        "translation_error": seg.translation_error,
+        "translation_latency_ms": seg.translation_latency_ms,
+        "tts_latency_ms": seg.tts_latency_ms,
+        "audio_languages": seg.audio_languages or [],
+        "confidence": 0.95,
+        "timestamp": now.isoformat(),
         "start_time": now.isoformat(),
         "end_time": now.isoformat(),
         "is_final": True,
     })
-    return {"ok": True, "sequence_no": next_seq}
+    return {"ok": True, "sequence_no": next_seq, "translation_status": seg.translation_status, "audio_languages": bridge_res.get("audio_languages", [])}
 
 
 @meeting_router.post("/{meeting_id}/end")
@@ -307,6 +669,8 @@ async def end_meeting(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.provider_service import leave_recall_bot
+
     result = await db.execute(
         select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
     )
@@ -314,15 +678,25 @@ async def end_meeting(
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
 
-    meeting.status = "ended"
-    meeting.end_time = datetime.utcnow()
+    meeting.lifecycle_state = "FINALIZING"
+    await db.commit()
+
+    agent_res = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
+    agent = agent_res.scalar_one_or_none()
+    if agent and agent.provider_bot_id:
+        await leave_recall_bot(agent.provider_bot_id)
+    if agent:
+        agent.agent_status = "ended"
 
     task_key = str(meeting_id)
     if task_key in _agent_tasks and not _agent_tasks[task_key].done():
         _agent_tasks[task_key].cancel()
 
+    meeting.status = "ended"
+    meeting.lifecycle_state = "COMPLETED"
+    meeting.end_time = datetime.utcnow()
     await db.commit()
-    return {"status": "ended"}
+    return {"status": "ended", "lifecycle_state": meeting.lifecycle_state}
 
 
 @meeting_router.get("/{meeting_id}/status")
@@ -331,6 +705,8 @@ async def get_meeting_status(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.provider_service import get_recall_bot_status, map_recall_status_to_lifecycle
+
     result = await db.execute(
         select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
     )
@@ -341,9 +717,30 @@ async def get_meeting_status(
     agent_result = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
     agent = agent_result.scalar_one_or_none()
 
+    # Live Recall.ai poll fallback when bot is active
+    if agent and agent.provider_bot_id and meeting.lifecycle_state not in ("COMPLETED", "FAILED", "LEFT"):
+        bot_data = await get_recall_bot_status(agent.provider_bot_id)
+        if bot_data and bot_data.get("status_changes"):
+            latest = bot_data["status_changes"][-1]
+            code = latest.get("code", "")
+            lifecycle = map_recall_status_to_lifecycle(code)
+            meeting.lifecycle_state = lifecycle
+            if lifecycle in ("JOINED", "CAPTURING_AUDIO", "TRANSCRIBING"):
+                agent.agent_status = "connected"
+                agent.heartbeat_at = datetime.utcnow()
+            elif lifecycle == "FAILED":
+                meeting.status = "failed"
+                meeting.failure_reason = f"Bot failed: {code}"
+                agent.agent_status = "disconnected"
+            await db.commit()
+
     return {
         "meeting_status": meeting.status,
+        "lifecycle_state": meeting.lifecycle_state,
+        "failure_reason": meeting.failure_reason,
         "agent_status": agent.agent_status if agent else "unknown",
+        "provider_bot_id": agent.provider_bot_id if agent else None,
+        "last_error": agent.last_error if agent else None,
         "heartbeat_at": agent.heartbeat_at.isoformat() if agent and agent.heartbeat_at else None,
         "capture_gap": agent.capture_gap if agent else False,
     }
@@ -359,10 +756,16 @@ transcript_router = APIRouter(prefix="/api/meetings", tags=["transcript"])
 async def get_transcript(
     meeting_id: uuid.UUID,
     after_sequence: Optional[int] = None,
-    limit: int = 100,
+    limit: int = 500,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    m_res = await db.execute(
+        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
+    )
+    if not m_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
     query = select(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
     if after_sequence is not None:
         query = query.where(TranscriptSegment.sequence_no > after_sequence)
@@ -371,10 +774,120 @@ async def get_transcript(
     return list(result.scalars().all())
 
 
+@transcript_router.get("/{meeting_id}/transcript/export")
+async def export_transcript(
+    meeting_id: uuid.UUID,
+    format: str = "txt",
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    m_res = await db.execute(
+        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
+    )
+    meeting = m_res.scalar_one_or_none()
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    res = await db.execute(
+        select(TranscriptSegment)
+        .where(TranscriptSegment.meeting_id == meeting_id, TranscriptSegment.is_final == True)
+        .order_by(TranscriptSegment.sequence_no)
+    )
+    segments = list(res.scalars().all())
+
+    lines = [
+        f"NAXMEET Transcript — {meeting.title}",
+        f"Meeting URL: {meeting.meeting_url}",
+        f"State: {meeting.lifecycle_state}",
+        "",
+    ]
+    for s in segments:
+        ts = s.start_time.strftime("%H:%M:%S") if s.start_time else ""
+        lines.append(f"[{ts}] {s.speaker_name}: {s.source_text}")
+
+    content = "\n".join(lines)
+    ext = "md" if format == "md" else "txt"
+    return PlainTextResponse(
+        content=content,
+        headers={"Content-Disposition": f'attachment; filename="transcript-{meeting_id}.{ext}"'},
+    )
+
+
 # ============================================================
 # CHAT ROUTER
 # ============================================================
 chat_router = APIRouter(prefix="/api/meetings", tags=["chat"])
+
+
+async def _build_authorized_historical_context(
+    user_id: uuid.UUID,
+    current_meeting_id: uuid.UUID,
+    db: AsyncSession,
+) -> str:
+    prev_res = await db.execute(
+        select(Meeting)
+        .where(Meeting.host_user_id == user_id, Meeting.id != current_meeting_id)
+        .order_by(desc(Meeting.created_at))
+        .limit(3)
+    )
+    prev_meetings = list(prev_res.scalars().all())
+    if not prev_meetings:
+        return ""
+
+    blocks = []
+    for m in prev_meetings:
+        mom_res = await db.execute(select(MoM).where(MoM.meeting_id == m.id))
+        mom = mom_res.scalar_one_or_none()
+        if mom and mom.summary:
+            blocks.append(f"Meeting '{m.title}' ({m.created_at.strftime('%Y-%m-%d')}): {mom.summary}")
+        else:
+            seg_res = await db.execute(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.meeting_id == m.id)
+                .order_by(desc(TranscriptSegment.sequence_no))
+                .limit(5)
+            )
+            segs = list(reversed(seg_res.scalars().all()))
+            if segs:
+                snippet = " | ".join(f"{s.speaker_name}: {s.source_text}" for s in segs)
+                blocks.append(f"Meeting '{m.title}' ({m.created_at.strftime('%Y-%m-%d')}): {snippet}")
+    return "\n".join(blocks)
+
+
+@chat_router.get("/{meeting_id}/chat", response_model=List[ChatMessageOut])
+async def get_chat_history(
+    meeting_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await MeetingService.get_meeting(meeting_id, current_user.id, db)
+    res = await db.execute(
+        select(MeetingChatMessage)
+        .where(
+            MeetingChatMessage.meeting_id == meeting_id,
+            MeetingChatMessage.user_id == current_user.id,
+        )
+        .order_by(MeetingChatMessage.created_at)
+    )
+    return list(res.scalars().all())
+
+
+@chat_router.delete("/{meeting_id}/chat")
+async def clear_chat_history(
+    meeting_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import delete
+    await MeetingService.get_meeting(meeting_id, current_user.id, db)
+    await db.execute(
+        delete(MeetingChatMessage).where(
+            MeetingChatMessage.meeting_id == meeting_id,
+            MeetingChatMessage.user_id == current_user.id,
+        )
+    )
+    await db.commit()
+    return {"cleared": True}
 
 
 @chat_router.post("/{meeting_id}/chat", response_model=ChatResponse)
@@ -384,19 +897,83 @@ async def chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    meeting = await MeetingService.get_meeting(meeting_id, current_user.id, db)
+
     result = await db.execute(
         select(TranscriptSegment)
         .where(TranscriptSegment.meeting_id == meeting_id)
         .order_by(desc(TranscriptSegment.sequence_no))
-        .limit(80)
+        .limit(150)
     )
     segments = list(result.scalars().all())
     seg_dicts = [
-        {"speaker_name": s.speaker_name, "source_text": s.source_text,
-         "start_time": s.start_time.isoformat() if s.start_time else ""}
+        {
+            "id": str(s.id),
+            "sequence_no": s.sequence_no,
+            "speaker_name": s.speaker_name,
+            "source_text": s.source_text,
+            "start_time": s.start_time.isoformat() if s.start_time else "",
+        }
         for s in reversed(segments)
     ]
-    response = await ask_ai_chat(data.question, seg_dicts)
+
+    hist_res = await db.execute(
+        select(MeetingChatMessage)
+        .where(
+            MeetingChatMessage.meeting_id == meeting_id,
+            MeetingChatMessage.user_id == current_user.id,
+        )
+        .order_by(desc(MeetingChatMessage.created_at))
+        .limit(10)
+    )
+    history = [
+        {"role": m.role, "content": m.content}
+        for m in reversed(list(hist_res.scalars().all()))
+    ]
+
+    historical_context = await _build_authorized_historical_context(current_user.id, meeting_id, db)
+
+    pref_res = await db.execute(
+        select(MeetingParticipantPreference).where(
+            MeetingParticipantPreference.meeting_id == meeting_id,
+            MeetingParticipantPreference.user_id == current_user.id,
+        )
+    )
+    pref = pref_res.scalar_one_or_none()
+    resp_lang = (pref.caption_language if pref else None) or current_user.preferred_language or meeting.target_language or "en"
+
+    response = await ask_ai_chat(
+        data.question,
+        seg_dicts,
+        history=history,
+        historical_context=historical_context,
+        meeting_title=meeting.title,
+        response_language=resp_lang,
+    )
+
+    user_msg = MeetingChatMessage(
+        meeting_id=meeting_id,
+        user_id=current_user.id,
+        role="user",
+        content=data.question,
+        has_context=True,
+        source_segments=[],
+    )
+    assistant_msg = MeetingChatMessage(
+        meeting_id=meeting_id,
+        user_id=current_user.id,
+        role="assistant",
+        content=response["answer"],
+        has_context=response.get("has_context", False),
+        source_segments=response.get("source_segments", []),
+        error_message=response.get("error"),
+    )
+    db.add(user_msg)
+    db.add(assistant_msg)
+    await db.commit()
+    await db.refresh(assistant_msg)
+
+    response["message_id"] = str(assistant_msg.id)
     return response
 
 

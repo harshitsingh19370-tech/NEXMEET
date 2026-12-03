@@ -25,7 +25,7 @@ from app.mcp_client.workflows import (
 )
 from app.mcp_server.security import encrypt_credentials, generate_mcp_token, record_mcp_audit
 from app.models import ActionItem, AuditEvent, MCPApiToken, MCPApprovalRequest, MCPExternalServer, User
-from app.utils.security import get_current_user
+from app.utils.security import require_developer_or_admin
 
 mcp_router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
@@ -60,9 +60,9 @@ class WorkflowPreMeetingRequest(BaseModel):
 
 # ---- 1. Status & Capabilities ----
 @mcp_router.get("/status")
-async def get_mcp_status(current_user: User = Depends(get_current_user)):
+async def get_mcp_status(current_user: User = Depends(require_developer_or_admin)):
     return {
-        "server_name": "NEXMEET MCP Server",
+        "server_name": "NAXMEET MCP Server",
         "protocol": "Model Context Protocol (MCP)",
         "transports": {
             "streamable_http": "/mcp",
@@ -100,7 +100,7 @@ async def get_mcp_status(current_user: User = Depends(get_current_user)):
 # ---- 2. Scoped MCP Tokens ----
 @mcp_router.get("/tokens")
 async def list_mcp_tokens(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -128,7 +128,7 @@ async def list_mcp_tokens(
 @mcp_router.post("/tokens", status_code=201)
 async def create_mcp_token(
     data: MCPTokenCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     raw, prefix, tok_hash = generate_mcp_token()
@@ -164,7 +164,7 @@ async def create_mcp_token(
 @mcp_router.delete("/tokens/{token_id}")
 async def revoke_mcp_token(
     token_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -182,7 +182,7 @@ async def revoke_mcp_token(
 # ---- 3. External MCP Servers ----
 @mcp_router.get("/servers")
 async def list_external_servers(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -215,7 +215,7 @@ async def list_external_servers(
 @mcp_router.post("/servers", status_code=201)
 async def add_external_server(
     data: ExternalServerCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     if data.permission_mode not in ("read_only", "approval_required"):
@@ -246,7 +246,7 @@ async def add_external_server(
 @mcp_router.post("/servers/{server_id}/connect")
 async def connect_external_server(
     server_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -270,7 +270,7 @@ async def connect_external_server(
 async def update_server_permissions(
     server_id: uuid.UUID,
     data: ExternalServerPermissionUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     if data.permission_mode not in ("read_only", "approval_required"):
@@ -289,7 +289,7 @@ async def update_server_permissions(
 @mcp_router.delete("/servers/{server_id}")
 async def disconnect_and_delete_server(
     server_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -307,7 +307,7 @@ async def disconnect_and_delete_server(
 # ---- 4. Write-Action Approval Queue ----
 @mcp_router.get("/approvals")
 async def list_approvals(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -336,7 +336,7 @@ async def list_approvals(
 @mcp_router.post("/approvals/{approval_id}/approve")
 async def approve_write_action(
     approval_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -402,7 +402,7 @@ async def approve_write_action(
 @mcp_router.post("/approvals/{approval_id}/reject")
 async def reject_write_action(
     approval_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
@@ -428,7 +428,7 @@ async def reject_write_action(
 @mcp_router.post("/workflows/search")
 async def run_search_workflow(
     data: WorkflowSearchRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     return await workflow_search_across_meetings(data.query, current_user.id, db)
@@ -437,7 +437,7 @@ async def run_search_workflow(
 @mcp_router.post("/workflows/pre-meeting")
 async def run_pre_meeting_workflow(
     data: WorkflowPreMeetingRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     return await workflow_pre_meeting_brief(data.topic, current_user.id, db)
@@ -447,7 +447,7 @@ async def run_pre_meeting_workflow(
 async def run_post_meeting_workflow(
     meeting_id: uuid.UUID,
     target_server_id: Optional[uuid.UUID] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     return await workflow_post_meeting_prepare_tasks(meeting_id, current_user.id, db, target_server_id)
@@ -456,7 +456,7 @@ async def run_post_meeting_workflow(
 # ---- 6. Audit Log ----
 @mcp_router.get("/audit")
 async def get_mcp_audit(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_developer_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
