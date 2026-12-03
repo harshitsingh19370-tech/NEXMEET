@@ -95,6 +95,11 @@ async def websocket_meeting(websocket: WebSocket, meeting_id: str):
     await meeting_ws_handler(websocket, meeting_id)
 
 
+@app.get("/")
+async def root():
+    return {"status": "ok", "service": "NAXMEET API", "version": "2.1.0", "health": "/health", "docs": "/docs"}
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "NAXMEET API", "version": "2.1.0"}

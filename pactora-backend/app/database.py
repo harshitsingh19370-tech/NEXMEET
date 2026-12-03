@@ -1,14 +1,21 @@
+import os
+import tempfile
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 
-_is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+_db_url = settings.DATABASE_URL
+if os.environ.get("VERCEL") and ("localhost" in _db_url or "127.0.0.1" in _db_url or not _db_url):
+    _tmp_db = os.path.join(tempfile.gettempdir(), "nexmeet.db").replace("\\", "/")
+    _db_url = f"sqlite+aiosqlite:///{_tmp_db}"
+
+_is_sqlite = _db_url.startswith("sqlite")
 _engine_kwargs = {"echo": settings.APP_ENV == "development"}
 if not _is_sqlite:
     _engine_kwargs.update({"pool_pre_ping": True, "pool_size": 10, "max_overflow": 20})
 
 engine = create_async_engine(
-    settings.DATABASE_URL,
+    _db_url,
     **_engine_kwargs,
 )
 
