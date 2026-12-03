@@ -162,3 +162,56 @@ class AuditEvent(Base):
     metadata: Mapped[dict] = mapped_column(JSON, default={})
 
     meeting: Mapped["Meeting"] = relationship("Meeting", back_populates="audit_events")
+
+
+class MCPApiToken(Base):
+    __tablename__ = "mcp_api_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(20), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=["mcp:read"])
+    allow_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class MCPExternalServer(Base):
+    __tablename__ = "mcp_external_servers"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)  # google_calendar | slack | notion | github | crm | custom
+    transport: Mapped[str] = mapped_column(String(30), default="streamable_http")
+    endpoint_url: Mapped[str] = mapped_column(Text, nullable=False)
+    auth_type: Mapped[str] = mapped_column(String(30), default="bearer")  # oauth | bearer | none
+    encrypted_credentials: Mapped[str | None] = mapped_column(Text, nullable=True)
+    permission_mode: Mapped[str] = mapped_column(String(30), default="read_only")  # read_only | approval_required
+    status: Mapped[str] = mapped_column(String(30), default="disconnected")  # disconnected | connected | error
+    last_connected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    discovered_tools: Mapped[list] = mapped_column(JSON, default=[])
+    discovered_resources: Mapped[list] = mapped_column(JSON, default=[])
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class MCPApprovalRequest(Base):
+    __tablename__ = "mcp_approval_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    meeting_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=True)
+    server_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("mcp_external_servers.id"), nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    arguments: Mapped[dict] = mapped_column(JSON, default={})
+    status: Mapped[str] = mapped_column(String(30), default="pending")  # pending | approved | rejected | executed | failed
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

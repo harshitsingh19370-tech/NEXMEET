@@ -4,7 +4,7 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.models import User, Workspace
+from app.models import AuditEvent, User, Workspace
 from app.schemas import UserRegister, UserLogin, TokenResponse
 from app.utils.security import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token
 from fastapi import HTTPException, status
@@ -30,6 +30,12 @@ class AuthService:
             workspace_id=workspace.id,
         )
         db.add(user)
+        await db.flush()
+        db.add(AuditEvent(
+            actor_id=user.id,
+            event_type="user_registered",
+            metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
+        ))
         await db.commit()
         await db.refresh(user)
         return user
@@ -42,6 +48,13 @@ class AuthService:
             raise HTTPException(status_code=401, detail="Invalid credentials")
         if not user.is_active:
             raise HTTPException(status_code=403, detail="Account disabled")
+
+        db.add(AuditEvent(
+            actor_id=user.id,
+            event_type="user_login",
+            metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
+        ))
+        await db.commit()
 
         access_token = create_access_token({"sub": str(user.id)})
         refresh_token = create_refresh_token({"sub": str(user.id)})

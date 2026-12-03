@@ -19,7 +19,7 @@ from app.schemas import (
 from app.services.auth_service import AuthService
 from app.services.meeting_service import MeetingService
 from app.services.ai_service import generate_mom, ask_ai_chat
-from app.utils.security import get_current_user
+from app.utils.security import get_current_user, require_admin
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -70,6 +70,69 @@ async def update_me(
     await db.commit()
     await db.refresh(current_user)
     return current_user
+
+
+@user_router.get("/activity")
+async def get_user_login_activity(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import func
+    users_res = await db.execute(select(User).order_by(desc(User.created_at)))
+    all_users = list(users_res.scalars().all())
+
+    login_events_res = await db.execute(
+        select(AuditEvent)
+        .where(AuditEvent.event_type == "user_login")
+        .order_by(desc(AuditEvent.created_at))
+    )
+    login_events = list(login_events_res.scalars().all())
+
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_logins = sum(1 for ev in login_events if ev.created_at >= today_start)
+    last_login_at = login_events[0].created_at.isoformat() if login_events else None
+
+    per_user_counts: dict[str, int] = {}
+    per_user_last: dict[str, str] = {}
+    unique_actors: set[str] = set()
+    for ev in login_events:
+        if ev.actor_id:
+            uid = str(ev.actor_id)
+            unique_actors.add(uid)
+            per_user_counts[uid] = per_user_counts.get(uid, 0) + 1
+            if uid not in per_user_last:
+                per_user_last[uid] = ev.created_at.isoformat()
+
+    return {
+        "total_registered_users": len(all_users),
+        "total_logins": len(login_events),
+        "unique_logged_in_users": len(unique_actors),
+        "today_logins": today_logins,
+        "last_login_at": last_login_at,
+        "recent_logins": [
+            {
+                "id": str(ev.id),
+                "user_id": str(ev.actor_id) if ev.actor_id else None,
+                "name": (ev.metadata or {}).get("name", "User"),
+                "email": (ev.metadata or {}).get("email", ""),
+                "timestamp": ev.created_at.isoformat(),
+            }
+            for ev in login_events[:15]
+        ],
+        "users": [
+            {
+                "id": str(u.id),
+                "name": u.name,
+                "email": u.email,
+                "preferred_language": u.preferred_language,
+                "role": u.role,
+                "created_at": u.created_at.isoformat(),
+                "login_count": per_user_counts.get(str(u.id), 0),
+                "last_login_at": per_user_last.get(str(u.id)),
+            }
+            for u in all_users[:50]
+        ],
+    }
 
 
 # ============================================================

@@ -22,3 +22,5 @@ celery==5.4.0
 aiofiles==24.1.0
 Pillow==11.1.0
 pytesseract==0.3.13
+mcp>=1.2.0
+cryptography>=42.0.0
