@@ -190,11 +190,17 @@ async def _dispatch_recall_bot(
             if resp.status_code >= 400:
                 detail = resp.text[:400]
                 logger.error(f"Recall.ai create bot HTTP {resp.status_code}: {detail}")
+                is_billing = resp.status_code == 402 or "insufficient_credit_balance" in detail
                 return {
                     "mode": "error",
-                    "error_code": "PROVIDER_JOIN_FAILED",
+                    "error_code": "PROVIDER_BILLING_REQUIRED" if is_billing else "PROVIDER_JOIN_FAILED",
+                    "provider_status": resp.status_code,
                     "bot_id": None,
-                    "message": f"Recall.ai bot creation failed ({resp.status_code}): {detail}",
+                    "message": (
+                        "Recall.ai account credit balance is insufficient (402). Top up Recall.ai credits or use local development mock mode."
+                        if is_billing
+                        else f"Recall.ai bot creation failed ({resp.status_code}): {detail}"
+                    ),
                 }
             data = resp.json()
             logger.info(f"Dispatched Recall.ai bot {data.get('id')} for meeting {meeting_id}")

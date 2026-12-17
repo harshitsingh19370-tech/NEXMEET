@@ -68,9 +68,108 @@ async def create_tables():
                 ("action_items", "completed_at", "DATETIME"),
                 ("transcript_segments", "tts_latency_ms", "INTEGER"),
                 ("transcript_segments", "audio_languages", "JSON DEFAULT '[]'"),
+                ("workspaces", "slug", "VARCHAR(255)"),
+                ("workspaces", "description", "TEXT"),
+                ("workspaces", "logo_url", "TEXT"),
+                ("workspaces", "owner_id", "CHAR(32)"),
+                ("workspaces", "status", "VARCHAR(32) DEFAULT 'active'"),
+                ("workspaces", "industry", "VARCHAR(100)"),
+                ("workspaces", "visibility", "VARCHAR(32) DEFAULT 'private'"),
+                ("workspaces", "join_policy", "VARCHAR(32) DEFAULT 'invite_only'"),
+                ("workspaces", "updated_at", "DATETIME"),
+                ("users", "token_version", "INTEGER DEFAULT 1"),
+                ("users", "mfa_enabled", "BOOLEAN DEFAULT 0"),
+                ("users", "mfa_secret", "VARCHAR(64)"),
+                ("users", "mfa_recovery_hashes", "JSON DEFAULT '[]'"),
+                ("meetings", "description", "TEXT"),
+                ("meetings", "meeting_type", "VARCHAR(32) DEFAULT 'personal'"),
+                ("meetings", "visibility", "VARCHAR(32) DEFAULT 'private'"),
+                ("meetings", "allow_external_guests", "BOOLEAN DEFAULT 1"),
+                ("meeting_recordings", "workspace_id", "CHAR(32)"),
             ]
             for table, col, col_type in migrations:
                 cols = await conn.execute(text(f"PRAGMA table_info({table})"))
                 existing = {row[1] for row in cols.fetchall()}
                 if col not in existing:
                     await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+
+    # Seed default subscription plans idempotently (FREE, PRO, TEAM, ENTERPRISE)
+    await seed_default_plans()
+
+    # Enable real-time MongoDB Atlas persistence listeners
+    from app.services.mongo_sync_service import register_mongo_sync_listeners
+    register_mongo_sync_listeners()
+
+
+async def seed_default_plans():
+    from sqlalchemy import select
+    from app.models import SubscriptionPlan
+
+    defaults = [
+        {
+            "code": "FREE",
+            "name": "Free",
+            "description": "Free workspace tier for getting started with team meetings and AI notes.",
+            "price_monthly_cents": 0,
+            "is_active": True,
+            "max_members": 10,
+            "monthly_meeting_minutes": 600,
+            "max_storage_mb": 1024,
+            "max_ai_copilot_requests": 200,
+            "max_transcription_minutes": 600,
+            "max_translation_chars": 250000,
+            "max_crm_connections": 1,
+            "advanced_integrations_enabled": False,
+        },
+        {
+            "code": "PRO",
+            "name": "Pro",
+            "description": "Future paid plan for growing teams.",
+            "price_monthly_cents": 2900,
+            "is_active": False,
+            "max_members": 25,
+            "monthly_meeting_minutes": 3000,
+            "max_storage_mb": 10240,
+            "max_ai_copilot_requests": 2000,
+            "max_transcription_minutes": 3000,
+            "max_translation_chars": 1500000,
+            "max_crm_connections": 5,
+            "advanced_integrations_enabled": True,
+        },
+        {
+            "code": "TEAM",
+            "name": "Team",
+            "description": "Future paid plan for multi-team organizations.",
+            "price_monthly_cents": 7900,
+            "is_active": False,
+            "max_members": 100,
+            "monthly_meeting_minutes": 10000,
+            "max_storage_mb": 51200,
+            "max_ai_copilot_requests": 10000,
+            "max_transcription_minutes": 10000,
+            "max_translation_chars": 5000000,
+            "max_crm_connections": 20,
+            "advanced_integrations_enabled": True,
+        },
+        {
+            "code": "ENTERPRISE",
+            "name": "Enterprise",
+            "description": "Future enterprise plan with custom limits and compliance.",
+            "price_monthly_cents": 0,
+            "is_active": False,
+            "max_members": 1000,
+            "monthly_meeting_minutes": 100000,
+            "max_storage_mb": 512000,
+            "max_ai_copilot_requests": 100000,
+            "max_transcription_minutes": 100000,
+            "max_translation_chars": 50000000,
+            "max_crm_connections": 100,
+            "advanced_integrations_enabled": True,
+        },
+    ]
+    async with AsyncSessionLocal() as db:
+        for item in defaults:
+            res = await db.execute(select(SubscriptionPlan).where(SubscriptionPlan.code == item["code"]))
+            if not res.scalar_one_or_none():
+                db.add(SubscriptionPlan(**item))
+        await db.commit()

@@ -71,11 +71,23 @@ async def meeting_ws_handler(websocket: WebSocket, meeting_id: str):
     user_uuid = uuid.UUID(user_id)
 
     async with AsyncSessionLocal() as db:
-        # Verify meeting exists
-        result = await db.execute(select(Meeting).where(Meeting.id == meeting_uuid))
-        meeting = result.scalar_one_or_none()
-        if not meeting:
-            await websocket.close(code=4004, reason="Meeting not found")
+        # Verify user active & token not revoked
+        u_res = await db.execute(select(User).where(User.id == user_uuid))
+        ws_user = u_res.scalar_one_or_none()
+        token_tv = payload.get("tv")
+        if not ws_user or not ws_user.is_active or (
+            token_tv is not None and int(token_tv) != int(getattr(ws_user, "token_version", 1) or 1)
+        ):
+            await websocket.close(code=4003, reason="Invalid or revoked session")
+            return
+
+        # Enforce tenant & meeting access authorization on WebSocket connect
+        from app.services.meeting_service import MeetingService
+        try:
+            meeting = await MeetingService.authorize_meeting_access(meeting_uuid, user_uuid, db, require_manage=False)
+        except Exception as auth_exc:
+            code = 4004 if getattr(auth_exc, "status_code", 403) == 404 else 4003
+            await websocket.close(code=code, reason=getattr(auth_exc, "detail", "Unauthorized"))
             return
 
         # Connect the websocket

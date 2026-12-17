@@ -59,6 +59,35 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_db)):
 
 
 @auth_router.post(
+    "/super-admin/firebase",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_dependency("auth_super_admin_firebase", "RATE_LIMIT_LOGIN", tier="auth", key_by="ip"))],
+)
+async def super_admin_firebase_login(payload: dict, db: AsyncSession = Depends(get_db)):
+    id_token = str(payload.get("id_token") or "").strip()
+    if not id_token:
+        raise HTTPException(status_code=400, detail="Firebase id_token is required")
+    totp_code = payload.get("totp_code")
+    return await AuthService.super_admin_firebase_login(
+        id_token=id_token,
+        totp_code=str(totp_code) if totp_code is not None else None,
+        db=db,
+    )
+
+
+@auth_router.post(
+    "/google",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_dependency("auth_google", "RATE_LIMIT_LOGIN", tier="auth", key_by="ip"))],
+)
+async def google_firebase_login(payload: dict, db: AsyncSession = Depends(get_db)):
+    id_token = str(payload.get("id_token") or "").strip()
+    if not id_token:
+        raise HTTPException(status_code=400, detail="Firebase id_token is required")
+    return await AuthService.firebase_google_login(id_token=id_token, db=db)
+
+
+@auth_router.post(
     "/refresh",
     response_model=TokenResponse,
     dependencies=[Depends(rate_limit_dependency("auth_refresh", "RATE_LIMIT_REFRESH", tier="auth", key_by="ip"))],
@@ -77,6 +106,21 @@ async def request_password_reset(payload: dict):
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email address is required")
     return {"status": "ok", "message": "If an account exists for that email, password reset instructions have been queued."}
+
+
+@auth_router.post("/logout-all")
+async def logout_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    current_user.token_version = int(getattr(current_user, "token_version", 1) or 1) + 1
+    db.add(AuditEvent(
+        actor_id=current_user.id,
+        event_type="user_logout_all",
+        metadata={"token_version": current_user.token_version},
+    ))
+    await db.commit()
+    return {"ok": True, "message": "All active sessions have been revoked."}
 
 
 # ============================================================
@@ -192,10 +236,11 @@ async def create_meeting(
 
 @meeting_router.get("", response_model=List[MeetingOut])
 async def list_meetings(
+    workspace_id: Optional[uuid.UUID] = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await MeetingService.get_meetings(current_user.id, db)
+    return await MeetingService.get_meetings(current_user.id, db, workspace_id=workspace_id)
 
 
 @meeting_router.get("/{meeting_id}", response_model=MeetingWithAgentOut)
@@ -314,9 +359,7 @@ async def get_participant_preferences(
     db: AsyncSession = Depends(get_db),
 ):
     from app.services.language_bridge_service import get_or_create_participant_preference
-    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
-    if not m_res.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
     return await get_or_create_participant_preference(meeting_id, current_user.id, db)
 
 
@@ -331,10 +374,7 @@ async def update_participant_preferences(
     from app.services.translation_service import normalize_lang_code
     from app.websocket.manager import manager
 
-    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
-    meeting = m_res.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
 
     pref = await get_or_create_participant_preference(meeting_id, current_user.id, db)
     updates = data.model_dump(exclude_none=True)
@@ -381,21 +421,7 @@ async def get_segment_audio(
     from app.services.language_bridge_service import get_or_create_participant_preference
     from app.services.translation_service import normalize_lang_code, translate_segment_text
 
-    m_res = await db.execute(select(Meeting).where(Meeting.id == meeting_id))
-    meeting = m_res.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
-
-    # Verify participant has access (host or registered participant preference)
-    if meeting.host_user_id != current_user.id:
-        p_res = await db.execute(
-            select(MeetingParticipantPreference).where(
-                MeetingParticipantPreference.meeting_id == meeting_id,
-                MeetingParticipantPreference.user_id == current_user.id,
-            )
-        )
-        if not p_res.scalar_one_or_none():
-            raise HTTPException(status_code=403, detail="Not authorized for this meeting audio")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
 
     seg_res = await db.execute(
         select(TranscriptSegment).where(
@@ -431,7 +457,8 @@ async def get_segment_audio(
         if audio_bytes is None:
             raise HTTPException(status_code=500, detail="Synthesized audio missing from cache")
 
-    return Response(content=audio_bytes, media_type="audio/mpeg")
+    media_type = "audio/wav" if audio_bytes[:4] == b"RIFF" else "audio/mpeg"
+    return Response(content=audio_bytes, media_type=media_type)
 
 
 @meeting_router.get("/languages/supported")
@@ -453,12 +480,7 @@ async def request_agent_join(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
-    )
-    meeting = result.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=True)
     if meeting.consent_status != "granted":
         raise HTTPException(status_code=403, detail="Consent must be granted before agent can join")
 
@@ -514,29 +536,6 @@ async def request_agent_join(
     meeting.failure_reason = dispatch_result.get("message")
     agent_res = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
     agent = agent_res.scalar_one_or_none()
-
-    # 0. Handle participant_events.* (join / leave / update) idempotently in DB
-    if event_type.startswith("participant_events."):
-        from app.services.participant_service import get_meeting_participants_summary, upsert_participant_event
-        p_data = payload.get("data", {}).get("data", {}) or payload.get("data", {})
-        part = p_data.get("participant") or p_data
-        p_name = (part.get("name") or "").strip()
-        p_id = str(part.get("id") or "")
-        ev_kind = "leave" if event_type == "participant_events.leave" else ("update" if event_type == "participant_events.update" else "join")
-        await upsert_participant_event(
-            meeting_id=meeting_id,
-            provider_participant_id=p_id,
-            participant_name=p_name,
-            event_type=ev_kind,
-            db=db,
-            is_bot=bool(part.get("is_bot", False)),
-        )
-        summary = await get_meeting_participants_summary(meeting_id, db)
-        await manager.broadcast_to_meeting(str(meeting_id), {
-            "type": "participants_updated",
-            **summary,
-        })
-        return {"ok": True, "event": event_type, "human_count": summary["human_count"]}
     if agent:
         agent.agent_status = "disconnected"
         agent.last_error = dispatch_result.get("message")
@@ -791,12 +790,9 @@ async def end_meeting(
 ):
     from app.services.provider_service import leave_recall_bot
 
-    result = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
-    )
-    meeting = result.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=True)
+    if meeting.lifecycle_state in ("FINALIZING", "COMPLETED") and meeting.status == "ended":
+        return {"status": "ended", "lifecycle_state": meeting.lifecycle_state, "already_finalized": True}
 
     meeting.lifecycle_state = "FINALIZING"
     await db.commit()
@@ -874,12 +870,7 @@ async def get_meeting_status(
 ):
     from app.services.provider_service import get_recall_bot_status, map_recall_status_to_lifecycle
 
-    result = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
-    )
-    meeting = result.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
 
     agent_result = await db.execute(select(AgentSession).where(AgentSession.meeting_id == meeting_id))
     agent = agent_result.scalar_one_or_none()
@@ -942,11 +933,7 @@ async def get_transcript(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    m_res = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
-    )
-    if not m_res.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
 
     query = select(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
     if after_sequence is not None:
@@ -966,12 +953,7 @@ async def export_transcript(
 ):
     from app.services.translation_service import normalize_lang_code, translate_segment_text
 
-    m_res = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id, Meeting.host_user_id == current_user.id)
-    )
-    meeting = m_res.scalar_one_or_none()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
 
     if meeting.status == "active" and meeting.lifecycle_state == "FINALIZING":
         raise HTTPException(status_code=409, detail="Transcript finalization is still processing. Please retry shortly.")
@@ -1392,6 +1374,7 @@ async def generate_meeting_mom(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=True)
     result = await db.execute(
         select(TranscriptSegment)
         .where(TranscriptSegment.meeting_id == meeting_id)
@@ -1423,11 +1406,19 @@ async def generate_meeting_mom(
         )
         db.add(mom)
 
-    # Also create individual action items
+    # Also create individual action items idempotently (avoid duplicates on re-run)
+    existing_titles_res = await db.execute(
+        select(ActionItem.title).where(ActionItem.meeting_id == meeting_id)
+    )
+    existing_titles = {(t or "").strip().lower() for (t,) in existing_titles_res.all()}
     for item in mom_data.get("action_items", []):
+        title_clean = (item.get("title") or "").strip()
+        if not title_clean or title_clean.lower() in existing_titles:
+            continue
+        existing_titles.add(title_clean.lower())
         ai = ActionItem(
             meeting_id=meeting_id,
-            title=item.get("title", ""),
+            title=title_clean,
             owner=item.get("owner"),
             due_date=item.get("due_date"),
             status="open",
@@ -1445,6 +1436,7 @@ async def get_mom(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
     result = await db.execute(select(MoM).where(MoM.meeting_id == meeting_id))
     mom = result.scalar_one_or_none()
     if not mom:
@@ -1459,6 +1451,7 @@ async def update_mom(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=True)
     result = await db.execute(select(MoM).where(MoM.meeting_id == meeting_id))
     mom = result.scalar_one_or_none()
     if not mom:
@@ -1483,6 +1476,7 @@ async def list_action_items(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
     result = await db.execute(
         select(ActionItem).where(ActionItem.meeting_id == meeting_id).order_by(ActionItem.created_at)
     )
@@ -1618,6 +1612,7 @@ async def request_catchup(
     db: AsyncSession = Depends(get_db),
 ):
     from app.websocket.reconnect import build_catchup
+    await MeetingService.authorize_meeting_access(meeting_id, current_user.id, db, require_manage=False)
     if data.to_sequence is None:
         result = await db.execute(
             select(TranscriptSegment.sequence_no)

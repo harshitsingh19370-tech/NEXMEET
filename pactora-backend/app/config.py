@@ -7,9 +7,14 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "dev-secret-key-change-in-production"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    CORS_ORIGINS: str = "http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:8081"
+    FIREBASE_SERVICE_ACCOUNT_PATH: str = ""
+    FIREBASE_SERVICE_ACCOUNT_JSON: str = ""
+    SUPER_ADMIN_EMAILS: str = ""
 
     DATABASE_URL: str = "postgresql+asyncpg://pactora:pactora@localhost:5432/pactora_db"
+    MONGODB_URI: str = ""
+    MONGODB_DB_NAME: str = "nexmeet"
     REDIS_URL: str = "redis://localhost:6379/0"
 
     # AI
@@ -42,6 +47,12 @@ class Settings(BaseSettings):
     ELEVENLABS_TRANSLATION_ENABLED: bool = False
     ELEVENLABS_VOICE_ID: str = "JBFqnCBsd6RMkjVDRZzb"
     ELEVENLABS_MODEL_ID: str = "eleven_multilingual_v2"
+    VACHANA_API_KEY: str = ""
+    VACHANA_BASE_URL: str = "https://api.vachana.ai"
+    VACHANA_TTS_MODEL: str = "timbre-v3.0"
+    VACHANA_TTS_VOICE: str = "Shivani"
+    VACHANA_STT_MODEL: str = "prisma-v2.5"
+    TTS_PROVIDER: str = "vachana"
 
     @property
     def google_translate_api_key(self) -> str:
@@ -98,6 +109,28 @@ class Settings(BaseSettings):
     MODERATION_ENABLED: bool = True
     MODERATION_CONFIDENCE_THRESHOLD: float = 0.60
     MODERATION_USE_LLM_CONTEXT: bool = True
+    MAX_REQUEST_BODY_BYTES: int = 15 * 1024 * 1024
+
+    def validate_production_settings(self) -> None:
+        if (self.APP_ENV or "").strip().lower() != "production":
+            return
+        errors: List[str] = []
+        if not self.SECRET_KEY or "dev-secret" in self.SECRET_KEY or "local-dev" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+            errors.append("SECRET_KEY must be a strong >=32 char secret in production")
+        if self.DATABASE_URL.startswith("sqlite"):
+            errors.append("DATABASE_URL must use PostgreSQL (postgresql+asyncpg://...) in production")
+        if self.RATE_LIMIT_REDIS_FAILURE_MODE_AUTH != "fail_closed" or self.RATE_LIMIT_REDIS_FAILURE_MODE_AI != "fail_closed":
+            errors.append("Production rate limiter must set RATE_LIMIT_REDIS_FAILURE_MODE_AUTH=fail_closed and RATE_LIMIT_REDIS_FAILURE_MODE_AI=fail_closed")
+        if self.RECALL_API_KEY and not (self.PUBLIC_WEBHOOK_BASE_URL or "").startswith("https://"):
+            errors.append("PUBLIC_WEBHOOK_BASE_URL must use https:// in production")
+        if self.RECALL_API_KEY and not (self.RECALL_WEBHOOK_SECRET or "").strip():
+            errors.append("RECALL_WEBHOOK_SECRET is required in production")
+        if "*" in self.CORS_ORIGINS:
+            errors.append("CORS_ORIGINS must not contain wildcard '*' in production")
+        if (self.MEETING_PROVIDER or "").strip().lower() == "mock":
+            errors.append("MEETING_PROVIDER=mock is not allowed in production")
+        if errors:
+            raise RuntimeError("Production configuration validation failed: " + "; ".join(errors))
 
     @property
     def emergency_ips_list(self) -> List[str]:
@@ -109,7 +142,16 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",")]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        if (self.APP_ENV or "").strip().lower() != "production":
+            for dev_origin in ("http://localhost:3000", "http://localhost:8081"):
+                if dev_origin not in origins:
+                    origins.append(dev_origin)
+        return origins
+
+    @property
+    def super_admin_emails_list(self) -> List[str]:
+        return [e.strip().lower() for e in self.SUPER_ADMIN_EMAILS.split(",") if e.strip()]
 
     class Config:
         env_file = ".env"

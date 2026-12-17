@@ -13,8 +13,9 @@ class UserRegister(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: str
     password: str
+    totp_code: Optional[str] = None
 
 
 class TokenResponse(BaseModel):
@@ -35,6 +36,7 @@ class UserOut(BaseModel):
     email: str
     preferred_language: str
     role: str
+    is_active: bool = True
     workspace_id: Optional[uuid.UUID]
     created_at: datetime
 
@@ -76,6 +78,12 @@ class UserUpdate(BaseModel):
 class MeetingCreate(BaseModel):
     meeting_url: str
     title: Optional[str] = "Untitled Meeting"
+    description: Optional[str] = None
+    workspace_id: Optional[uuid.UUID] = None
+    meeting_type: Optional[str] = "personal"  # personal | workspace
+    visibility: Optional[str] = None  # private | workspace | restricted
+    allow_external_guests: Optional[bool] = True
+    participant_user_ids: Optional[List[uuid.UUID]] = None
     source_language: Optional[str] = "auto"
     transcription_language: Optional[str] = "auto"
     target_language: Optional[str] = None
@@ -93,7 +101,12 @@ class MeetingOut(BaseModel):
     meeting_url: str
     external_meeting_id: Optional[str]
     title: str
+    description: Optional[str] = None
     host_user_id: uuid.UUID
+    workspace_id: Optional[uuid.UUID] = None
+    meeting_type: str = "personal"
+    visibility: str = "private"
+    allow_external_guests: bool = True
     status: str
     lifecycle_state: str = "CREATED"
     failure_reason: Optional[str] = None

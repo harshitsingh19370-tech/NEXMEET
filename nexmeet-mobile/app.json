@@ -1,0 +1,80 @@
+{
+  "expo": {
+    "name": "NEXMEET",
+    "slug": "nexmeet-mobile",
+    "version": "1.0.0",
+    "scheme": "nexmeet",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/images/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#080705"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.nexmeet.mobile",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "NEXMEET uses your microphone for permitted in-person meeting recording, transcription, and voice Copilot.",
+        "NSFaceIDUsageDescription": "NEXMEET uses Face ID to securely unlock your account.",
+        "NSCalendarsUsageDescription": "NEXMEET adds scheduled meetings and reminders to your calendar when requested.",
+        "UIBackgroundModes": ["audio", "remote-notification"]
+      }
+    },
+    "android": {
+      "package": "ai.nexmeet.mobile",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#080705"
+      },
+      "permissions": [
+        "RECORD_AUDIO",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "READ_CALENDAR",
+        "WRITE_CALENDAR",
+        "POST_NOTIFICATIONS",
+        "FOREGROUND_SERVICE"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#080705",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow NEXMEET to unlock securely using Face ID."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow NEXMEET to record permitted in-person meetings and voice Copilot queries."
+        }
+      ],
+      "expo-notifications",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Allow NEXMEET to add meeting reminders to your calendar."
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "http://localhost:8000",
+      "wsUrl": "ws://localhost:8000"
+    }
+  }
+}

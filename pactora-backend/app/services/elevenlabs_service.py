@@ -66,6 +66,9 @@ def _store_cached_audio(segment_id: str, target_lang: str, audio_bytes: bytes) -
 
 def is_audio_language_supported(lang: str) -> bool:
     code = normalize_lang_code(lang)
+    from app.services.vachana_service import is_vachana_configured, is_vachana_language_supported
+    if is_vachana_configured() and is_vachana_language_supported(code):
+        return True
     if code in ELEVENLABS_AUDIO_LANGUAGES:
         return True
     # OpenAI TTS fallback supports broader multilingual text (including Gujarati, Bengali, Marathi, etc.) when configured
@@ -88,24 +91,6 @@ async def synthesize_translated_audio(
     if not text or not text.strip():
         return {"ok": False, "audio_url": None, "latency_ms": 0, "cached": False, "error": "Empty text"}
 
-    if not settings.ELEVENLABS_TRANSLATION_ENABLED:
-        return {
-            "ok": False,
-            "audio_url": None,
-            "latency_ms": 0,
-            "cached": False,
-            "error": "ELEVENLABS_TRANSLATION_ENABLED is false.",
-        }
-
-    if not (settings.ELEVENLABS_API_KEY or "").strip():
-        return {
-            "ok": False,
-            "audio_url": None,
-            "latency_ms": 0,
-            "cached": False,
-            "error": "ELEVENLABS_API_KEY is not configured.",
-        }
-
     if not is_audio_language_supported(lang):
         return {
             "ok": False,
@@ -119,6 +104,27 @@ async def synthesize_translated_audio(
     cached = get_cached_audio(segment_id, lang)
     if cached is not None:
         return {"ok": True, "audio_url": audio_url, "latency_ms": 0, "cached": True, "error": None}
+
+    # Prefer Vachana TTS when configured and selected (supports English + 10+ Indic languages)
+    tts_provider = (getattr(settings, "TTS_PROVIDER", "vachana") or "vachana").strip().lower()
+    if tts_provider in ("vachana", "auto"):
+        from app.services.vachana_service import (
+            is_vachana_configured,
+            is_vachana_language_supported,
+            vachana_tts,
+        )
+        if is_vachana_configured() and is_vachana_language_supported(lang):
+            v_res = await vachana_tts(text=text, target_lang=lang)
+            if v_res.get("ok") and v_res.get("audio_bytes"):
+                _store_cached_audio(segment_id, lang, v_res["audio_bytes"])
+                return {
+                    "ok": True,
+                    "audio_url": audio_url,
+                    "latency_ms": v_res.get("latency_ms", 0),
+                    "cached": False,
+                    "error": None,
+                }
+            logger.warning(f"Vachana TTS failed for lang={lang}, falling back: {v_res.get('error')}")
 
     # If ElevenLabs eleven_multilingual_v2 does not support this language (e.g. Gujarati 'gu'),
     # use OpenAI multilingual TTS (gpt-4o-mini-tts) when OPENAI_API_KEY is configured.
@@ -166,6 +172,24 @@ async def synthesize_translated_audio(
                 "cached": False,
                 "error": f"TTS unavailable for '{lang}': {str(e)}",
             }
+
+    if not settings.ELEVENLABS_TRANSLATION_ENABLED:
+        return {
+            "ok": False,
+            "audio_url": None,
+            "latency_ms": 0,
+            "cached": False,
+            "error": "ELEVENLABS_TRANSLATION_ENABLED is false.",
+        }
+
+    if not (settings.ELEVENLABS_API_KEY or "").strip():
+        return {
+            "ok": False,
+            "audio_url": None,
+            "latency_ms": 0,
+            "cached": False,
+            "error": "ELEVENLABS_API_KEY is not configured.",
+        }
 
     voice_id = (settings.ELEVENLABS_VOICE_ID or "").strip() or "JBFqnCBsd6RMkjVDRZzb"
     model_id = (settings.ELEVENLABS_MODEL_ID or "").strip() or "eleven_multilingual_v2"

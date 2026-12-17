@@ -55,12 +55,20 @@ async def list_recordings(
     q: Optional[str] = None,
     status: Optional[str] = None,
     meeting_id: Optional[uuid.UUID] = None,
+    workspace_id: Optional[uuid.UUID] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     sort: str = "newest",
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.workspace_service import require_workspace_access
+
+    allowed_ws_meeting_ids = None
+    if workspace_id is not None:
+        await require_workspace_access(workspace_id, current_user.id, db)
+        ws_meetings = await MeetingService.get_meetings(current_user.id, db, workspace_id=workspace_id)
+        allowed_ws_meeting_ids = [m.id for m in ws_meetings]
     # Auto-discover & sync any meetings with real Recall.ai bots that haven't finished downloading yet
     try:
         agent_meetings_res = await db.execute(
@@ -96,11 +104,17 @@ async def list_recordings(
     stmt = (
         select(MeetingRecording, Meeting)
         .join(Meeting, MeetingRecording.meeting_id == Meeting.id)
-        .where(
+    )
+    if workspace_id is not None:
+        if not allowed_ws_meeting_ids:
+            return []
+        stmt = stmt.where(Meeting.workspace_id == workspace_id, Meeting.id.in_(allowed_ws_meeting_ids))
+    else:
+        stmt = stmt.where(
             MeetingRecording.host_user_id == current_user.id,
             Meeting.host_user_id == current_user.id,
+            Meeting.workspace_id.is_(None),
         )
-    )
     if status and status != "all":
         stmt = stmt.where(MeetingRecording.status == status)
     if meeting_id:
@@ -170,16 +184,13 @@ async def get_recording_detail(
     res = await db.execute(
         select(MeetingRecording, Meeting)
         .join(Meeting, MeetingRecording.meeting_id == Meeting.id)
-        .where(
-            MeetingRecording.id == recording_id,
-            MeetingRecording.host_user_id == current_user.id,
-            Meeting.host_user_id == current_user.id,
-        )
+        .where(MeetingRecording.id == recording_id)
     )
     row = res.first()
     if not row:
         raise HTTPException(status_code=404, detail="Recording not found")
     rec, meeting = row
+    await MeetingService.authorize_meeting_access(meeting.id, current_user.id, db, require_manage=False)
 
     if (
         meeting.provider != "mock"
@@ -234,15 +245,11 @@ async def stream_recording(
     db: AsyncSession = Depends(get_db),
 ):
     uid = await _resolve_stream_user_id(str(recording_id), token, authorization)
-    res = await db.execute(
-        select(MeetingRecording).where(
-            MeetingRecording.id == recording_id,
-            MeetingRecording.host_user_id == uuid.UUID(uid),
-        )
-    )
+    res = await db.execute(select(MeetingRecording).where(MeetingRecording.id == recording_id))
     rec = res.scalar_one_or_none()
     if not rec:
         raise HTTPException(status_code=404, detail="Recording not found or unauthorized")
+    await MeetingService.authorize_meeting_access(rec.meeting_id, uuid.UUID(uid), db, require_manage=False)
 
     if not rec.file_path or not os.path.exists(rec.file_path):
         if rec.provider_download_url:
@@ -315,16 +322,13 @@ async def download_recording(
     res = await db.execute(
         select(MeetingRecording, Meeting)
         .join(Meeting, MeetingRecording.meeting_id == Meeting.id)
-        .where(
-            MeetingRecording.id == recording_id,
-            MeetingRecording.host_user_id == current_user.id,
-            Meeting.host_user_id == current_user.id,
-        )
+        .where(MeetingRecording.id == recording_id)
     )
     row = res.first()
     if not row:
         raise HTTPException(status_code=404, detail="Recording not found")
     rec, meeting = row
+    await MeetingService.authorize_meeting_access(meeting.id, current_user.id, db, require_manage=False)
 
     if not rec.file_path or not os.path.exists(rec.file_path):
         raise HTTPException(status_code=404, detail="Recording file is not available for download yet")
@@ -351,15 +355,11 @@ async def delete_recording(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    res = await db.execute(
-        select(MeetingRecording).where(
-            MeetingRecording.id == recording_id,
-            MeetingRecording.host_user_id == current_user.id,
-        )
-    )
+    res = await db.execute(select(MeetingRecording).where(MeetingRecording.id == recording_id))
     rec = res.scalar_one_or_none()
     if not rec:
         raise HTTPException(status_code=404, detail="Recording not found")
+    await MeetingService.authorize_meeting_access(rec.meeting_id, current_user.id, db, require_manage=True)
 
     if rec.file_path and os.path.exists(rec.file_path):
         try:

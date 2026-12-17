@@ -1,0 +1,92 @@
+ name: NEXMEET CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pactora-backend
+    env:
+      APP_ENV: development
+      DATABASE_URL: sqlite+aiosqlite:///./ci_test.db
+      SECRET_KEY: ci-test-secret-key-not-for-production-32chars
+      RATE_LIMIT_REDIS_FAILURE_MODE_AI: local_fallback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Verify database schema & plan seeding
+        run: python -c "import asyncio; from app.database import create_tables; asyncio.run(create_tables())"
+      - name: Run multi-tenant security & dual-experience tests
+        run: |
+          PYTHONPATH=. python tests/test_multitenant_security.py
+          PYTHONPATH=. python tests/test_dual_experience_and_chat.py
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pactora-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+      - name: Production Next.js build
+        run: npm run build
+
+  mobile-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nexmeet-mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install mobile dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Mobile TypeScript check
+        run: npx tsc --noEmit
+      - name: Export Android & iOS Hermes bundles
+        env:
+          EXPO_NO_TELEMETRY: "1"
+        run: |
+          npx expo export --platform android --output-dir ./dist-android
+          npx expo export --platform ios --output-dir ./dist-ios
+
+  docker-build:
+    needs: [backend-tests, frontend-build, mobile-checks]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend container image
+        run: docker build -t nexmeet-backend:${{ github.sha }} ./pactora-backend
+      - name: Build frontend container image
+        run: docker build -t nexmeet-frontend:${{ github.sha }} ./pactora-frontend
+
+  deploy-production:
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    environment: production
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Manual production approval gate
+        run: echo "Production deployment approved and ready for release orchestration."
