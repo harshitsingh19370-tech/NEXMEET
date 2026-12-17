@@ -64,13 +64,16 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    token_tv = payload.get("tv")
+    if token_tv is not None and int(token_tv) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been revoked")
     return user
 
 
 async def require_admin(
     current_user=Depends(get_current_user),
 ):
-    if current_user.role != "admin":
+    if current_user.role not in ("admin", "SUPER_ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin privileges required",
@@ -78,10 +81,21 @@ async def require_admin(
     return current_user
 
 
+async def require_super_admin(
+    current_user=Depends(get_current_user),
+):
+    if current_user.role != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin privileges required",
+        )
+    return current_user
+
+
 async def require_developer_or_admin(
     current_user=Depends(get_current_user),
 ):
-    if current_user.role not in ("admin", "developer"):
+    if current_user.role not in ("admin", "SUPER_ADMIN", "developer"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Developer or Administrator privileges required",

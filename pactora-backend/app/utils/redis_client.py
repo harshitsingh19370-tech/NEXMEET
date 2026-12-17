@@ -11,6 +11,10 @@ async def get_redis():
             settings.REDIS_URL,
             encoding="utf-8",
             decode_responses=True,
+            socket_timeout=3.0,
+            socket_connect_timeout=3.0,
+            retry_on_timeout=True,
+            health_check_interval=30,
         )
     return _redis_client
 
