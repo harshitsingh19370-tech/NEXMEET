@@ -155,7 +155,7 @@ async def check_ip_access(
         if hmac.compare_digest(recovery_hdr, settings.IP_WHITELIST_BYPASS_TOKEN):
             db.add(AuditEvent(
                 event_type="ip_whitelist_emergency_bypass",
-                metadata={
+                event_metadata={
                     "endpoint": path,
                     "mode": mode,
                     "ip_masked": mask_ip(client_ip),
@@ -186,7 +186,7 @@ async def check_ip_access(
     logger.warning(f"IP whitelist blocked | mode={mode} endpoint={path} ip={mask_ip(client_ip)}")
     db.add(AuditEvent(
         event_type="ip_whitelist_blocked",
-        metadata={
+        event_metadata={
             "endpoint": path,
             "mode": mode,
             "ip_masked": mask_ip(client_ip),

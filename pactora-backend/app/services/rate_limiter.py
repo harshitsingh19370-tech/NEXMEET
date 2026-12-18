@@ -332,7 +332,7 @@ async def record_rate_limit_violation(
                 AuditEvent(
                     actor_id=actor_uuid,
                     event_type="rate_limit_exceeded",
-                    metadata={
+                    event_metadata={
                         "endpoint": endpoint,
                         "policy": policy,
                         "ip_masked": masked,

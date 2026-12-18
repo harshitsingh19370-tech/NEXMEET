@@ -268,7 +268,7 @@ async def stream_recording(
         actor_id=uuid.UUID(uid),
         meeting_id=rec.meeting_id,
         event_type="recording_played",
-        metadata={"recording_id": str(rec.id)},
+        event_metadata={"recording_id": str(rec.id)},
     ))
     await db.commit()
 
@@ -337,7 +337,7 @@ async def download_recording(
         actor_id=current_user.id,
         meeting_id=rec.meeting_id,
         event_type="recording_downloaded",
-        metadata={"recording_id": str(rec.id)},
+        event_metadata={"recording_id": str(rec.id)},
     ))
     await db.commit()
 
@@ -371,7 +371,7 @@ async def delete_recording(
         actor_id=current_user.id,
         meeting_id=rec.meeting_id,
         event_type="recording_deleted",
-        metadata={"recording_id": str(rec.id)},
+        event_metadata={"recording_id": str(rec.id)},
     ))
     await db.delete(rec)
     await db.commit()

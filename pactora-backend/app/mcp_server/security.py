@@ -150,7 +150,7 @@ async def record_mcp_audit(
         actor_id=actor_id,
         meeting_id=meeting_id,
         event_type=event_type,
-        metadata=metadata or {},
+        event_metadata=metadata or {},
     )
     db.add(audit)
     await db.commit()

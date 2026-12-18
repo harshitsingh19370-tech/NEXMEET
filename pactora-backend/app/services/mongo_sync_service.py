@@ -27,7 +27,11 @@ _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mongo-sync")
 _listeners_registered = False
 DEAD_LETTER_COLLECTION = "_mongo_sync_dead_letter"
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-LOCAL_DLQ_PATH = os.path.join(_BACKEND_ROOT, "logs", "mongo_sync_dlq.jsonl")
+LOCAL_DLQ_PATH = (
+    os.path.join(__import__("tempfile").gettempdir(), "nexmeet_mongo_sync_dlq.jsonl")
+    if os.environ.get("VERCEL")
+    else os.path.join(_BACKEND_ROOT, "logs", "mongo_sync_dlq.jsonl")
+)
 
 
 def is_mongo_configured() -> bool:

@@ -316,7 +316,7 @@ async def review_detection(
         actor_id=current_user.id,
         meeting_id=det.meeting_id,
         event_type="moderation_detection_reviewed",
-        metadata={"detection_id": str(det.id), "review_status": data.review_status},
+        event_metadata={"detection_id": str(det.id), "review_status": data.review_status},
     ))
     await db.commit()
     await db.refresh(det)
@@ -375,7 +375,7 @@ async def add_moderation_word(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="moderation_word_added",
-        metadata={"term": term, "language": entry.language, "category": entry.category, "version": latest_ver},
+        event_metadata={"term": term, "language": entry.language, "category": entry.category, "version": latest_ver},
     ))
     await db.commit()
     await db.refresh(entry)
@@ -414,7 +414,7 @@ async def update_moderation_word(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="moderation_word_updated",
-        metadata={"word_id": str(entry.id), "is_enabled": entry.is_enabled, "version": entry.version},
+        event_metadata={"word_id": str(entry.id), "is_enabled": entry.is_enabled, "version": entry.version},
     ))
     await db.commit()
     await db.refresh(entry)
@@ -436,7 +436,7 @@ async def delete_moderation_word(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="moderation_word_deleted",
-        metadata={"word_id": str(entry.id), "term": term},
+        event_metadata={"word_id": str(entry.id), "term": term},
     ))
     await db.delete(entry)
     await db.commit()

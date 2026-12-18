@@ -117,8 +117,8 @@ class Settings(BaseSettings):
         errors: List[str] = []
         if not self.SECRET_KEY or "dev-secret" in self.SECRET_KEY or "local-dev" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
             errors.append("SECRET_KEY must be a strong >=32 char secret in production")
-        if self.DATABASE_URL.startswith("sqlite"):
-            errors.append("DATABASE_URL must use PostgreSQL (postgresql+asyncpg://...) in production")
+        if self.DATABASE_URL.startswith("sqlite") or "localhost" in self.DATABASE_URL or "127.0.0.1" in self.DATABASE_URL:
+            errors.append("DATABASE_URL must use a managed PostgreSQL instance (not sqlite or localhost) in production")
         if self.RATE_LIMIT_REDIS_FAILURE_MODE_AUTH != "fail_closed" or self.RATE_LIMIT_REDIS_FAILURE_MODE_AI != "fail_closed":
             errors.append("Production rate limiter must set RATE_LIMIT_REDIS_FAILURE_MODE_AUTH=fail_closed and RATE_LIMIT_REDIS_FAILURE_MODE_AI=fail_closed")
         if self.RECALL_API_KEY and not (self.PUBLIC_WEBHOOK_BASE_URL or "").startswith("https://"):

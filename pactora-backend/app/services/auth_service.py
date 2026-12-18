@@ -32,7 +32,7 @@ class AuthService:
         db.add(AuditEvent(
             actor_id=user.id,
             event_type="user_registered",
-            metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
+            event_metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
         ))
         await db.commit()
         await db.refresh(user)
@@ -63,7 +63,7 @@ class AuthService:
         db.add(AuditEvent(
             actor_id=user.id,
             event_type="user_login",
-            metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
+            event_metadata={"user_id": str(user.id), "email": user.email, "name": user.name},
         ))
         await db.commit()
 
@@ -152,7 +152,7 @@ class AuthService:
         db.add(AuditEvent(
             actor_id=user.id,
             event_type="super_admin_firebase_login",
-            metadata={"user_id": str(user.id), "email": user.email, "firebase_uid": claims.get("uid")},
+            event_metadata={"user_id": str(user.id), "email": user.email, "firebase_uid": claims.get("uid")},
         ))
         db.add(PlatformAuditEvent(
             actor_user_id=user.id,
@@ -204,13 +204,13 @@ class AuthService:
             db.add(AuditEvent(
                 actor_id=user.id,
                 event_type="user_registered",
-                metadata={"user_id": str(user.id), "email": user.email, "provider": "google_firebase"},
+                event_metadata={"user_id": str(user.id), "email": user.email, "provider": "google_firebase"},
             ))
 
         db.add(AuditEvent(
             actor_id=user.id,
             event_type="user_login",
-            metadata={"user_id": str(user.id), "email": user.email, "provider": "google_firebase"},
+            event_metadata={"user_id": str(user.id), "email": user.email, "provider": "google_firebase"},
         ))
         await db.commit()
         await db.refresh(user)

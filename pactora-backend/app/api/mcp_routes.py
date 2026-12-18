@@ -491,7 +491,7 @@ async def get_mcp_audit(
             "id": str(e.id),
             "event_type": e.event_type,
             "meeting_id": str(e.meeting_id) if e.meeting_id else None,
-            "metadata": e.metadata,
+            "metadata": e.event_metadata,
             "created_at": e.created_at.isoformat(),
         }
         for e in events

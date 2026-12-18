@@ -117,7 +117,7 @@ async def logout_all_sessions(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="user_logout_all",
-        metadata={"token_version": current_user.token_version},
+        event_metadata={"token_version": current_user.token_version},
     ))
     await db.commit()
     return {"ok": True, "message": "All active sessions have been revoked."}
@@ -193,8 +193,8 @@ async def get_user_login_activity(
             {
                 "id": str(ev.id),
                 "user_id": str(ev.actor_id) if ev.actor_id else None,
-                "name": (ev.metadata or {}).get("name", "User"),
-                "email": (ev.metadata or {}).get("email", ""),
+                "name": (ev.event_metadata or {}).get("name", "User"),
+                "email": (ev.event_metadata or {}).get("email", ""),
                 "timestamp": ev.created_at.isoformat(),
             }
             for ev in login_events[:15]

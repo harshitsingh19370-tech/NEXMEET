@@ -39,7 +39,7 @@ async def provision_super_admin(email: str, password: str, name: str) -> None:
             db.add(AuditEvent(
                 actor_id=existing.id,
                 event_type="super_admin_updated",
-                metadata={"email": normalized_email},
+                event_metadata={"email": normalized_email},
             ))
             await db.commit()
             print(f"Updated Super Admin account: {normalized_email} ({existing.id})")
@@ -58,7 +58,7 @@ async def provision_super_admin(email: str, password: str, name: str) -> None:
         db.add(AuditEvent(
             actor_id=user.id,
             event_type="super_admin_provisioned",
-            metadata={"email": normalized_email},
+            event_metadata={"email": normalized_email},
         ))
         await db.commit()
         print(f"Provisioned Super Admin account: {normalized_email} ({user.id})")

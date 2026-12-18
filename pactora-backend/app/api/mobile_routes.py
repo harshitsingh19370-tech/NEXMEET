@@ -136,7 +136,7 @@ async def upload_in_person_audio(
         actor_id=current_user.id,
         meeting_id=meeting_id,
         event_type="in_person_audio_transcribed",
-        metadata={"sequence_no": seg.sequence_no, "language": seg.source_language},
+        event_metadata={"sequence_no": seg.sequence_no, "language": seg.source_language},
     ))
     await db.commit()
     await db.refresh(seg)

@@ -339,6 +339,14 @@ async def workspace_chat_ws_handler(websocket: WebSocket, workspace_id: str):
 
     async with AsyncSessionLocal() as db:
         try:
+            from app.models import User
+            ws_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+            token_tv = payload.get("tv")
+            if not ws_user or not ws_user.is_active or (
+                token_tv is not None and int(token_tv) != int(getattr(ws_user, "token_version", 1) or 1)
+            ):
+                await websocket.close(code=4001)
+                return
             await require_workspace_access(ws_uuid, user_id, db)
         except Exception:
             await websocket.close(code=4003)

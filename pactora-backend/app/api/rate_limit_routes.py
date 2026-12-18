@@ -39,7 +39,7 @@ async def list_rate_limit_violations(
     by_endpoint: Counter = Counter()
 
     for ev in events:
-        meta = ev.metadata or {}
+        meta = ev.event_metadata or {}
         ev_policy = meta.get("policy", "unknown")
         if policy and ev_policy != policy:
             continue
