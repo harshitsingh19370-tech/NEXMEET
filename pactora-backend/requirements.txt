@@ -24,7 +24,7 @@ celery==5.4.0
 aiofiles==24.1.0
 Pillow==11.1.0
 pytesseract==0.3.13
-mcp>=1.2.0
+mcp>=2.3.0,<3.0.0
 cryptography>=42.0.0
 pymongo>=4.10.0
 dnspython>=2.6.0
