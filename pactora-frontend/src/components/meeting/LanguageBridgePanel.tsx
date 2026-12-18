@@ -122,7 +122,7 @@ export function LanguageBridgePanel({
 
     (async () => {
       try {
-        const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+        const base = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').trim().replace(/\/+$/, '');
         const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
         const res = await fetch(`${base}${nextItem.audio_url}`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
