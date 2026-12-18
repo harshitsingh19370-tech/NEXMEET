@@ -1,6 +1,11 @@
 import axios from 'axios';
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const normalizeBaseUrl = (url: string | undefined, fallback: string) => {
+  const trimmed = (url ?? '').trim().replace(/\/+$/, '');
+  return trimmed || fallback;
+};
+
+const BASE_URL = normalizeBaseUrl(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:8000');
 
 export const api = axios.create({
   baseURL: BASE_URL,
@@ -326,9 +331,12 @@ export const teamChatApi = {
 const deriveWsUrl = (apiUrl: string) =>
   apiUrl.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://').replace(/\/+$/, '');
 
-export const WS_URL =
-  process.env.NEXT_PUBLIC_WS_URL ||
-  (process.env.NEXT_PUBLIC_API_URL ? deriveWsUrl(process.env.NEXT_PUBLIC_API_URL) : 'ws://localhost:8000');
+export const WS_URL = normalizeBaseUrl(
+  process.env.NEXT_PUBLIC_WS_URL,
+  process.env.NEXT_PUBLIC_API_URL?.trim()
+    ? deriveWsUrl(process.env.NEXT_PUBLIC_API_URL.trim())
+    : 'ws://localhost:8000'
+);
 export const getMeetingWSUrl = (meetingId: string) => `${WS_URL}/ws/meetings/${meetingId}`;
 export const getWorkspaceChatWSUrl = (workspaceId: string, token: string) =>
   `${WS_URL}/ws/workspaces/${workspaceId}/chat?token=${encodeURIComponent(token)}`;

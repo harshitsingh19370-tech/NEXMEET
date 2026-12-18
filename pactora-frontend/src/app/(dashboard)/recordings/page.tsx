@@ -90,7 +90,7 @@ export default function RecordingsLibraryPage() {
 
   async function handleDownload(rec: MeetingRecording) {
     try {
-      const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const base = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').trim().replace(/\/+$/, '');
       const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
       const res = await fetch(`${base}/api/recordings/${rec.id}/download`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},

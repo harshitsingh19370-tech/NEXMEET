@@ -119,7 +119,7 @@ export default function MCPDeveloperPage() {
     }
   };
 
-  const apiOrigin = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').trim().replace(/\/+$/, '');
   const mcpEndpoint = `${apiOrigin}/mcp`;
 
   const clientConfigSnippet = JSON.stringify({
