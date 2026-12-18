@@ -1,4 +1,4 @@
- name: NEXMEET CI/CD Pipeline
+name: NEXMEET CI/CD Pipeline
 
 on:
   push:
