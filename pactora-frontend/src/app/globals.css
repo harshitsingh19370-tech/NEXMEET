@@ -1,0 +1,236 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-primary-50: #FEFCE8;
+  --color-primary-100: #FEF9C3;
+  --color-primary-200: #FEF08A;
+  --color-primary-300: #FDE047;
+  --color-primary-400: #E8D39B;
+  --color-primary-500: #D4AF37;
+  --color-primary-600: #B58A2A;
+  --color-primary-700: #996515;
+  --color-primary-800: #785116;
+  --color-primary-900: #5C3D11;
+  --color-accent-500: #D4AF37;
+  --color-accent-600: #B58A2A;
+  --color-surface: #171717;
+  --color-surface-light: #1F1F1F;
+  --color-surface-dark: #080808;
+  --color-success: #10B981;
+  --color-warning: #F59E0B;
+  --color-danger: #EF4444;
+  --color-navy-900: #080808;
+  --color-navy-800: #101010;
+  --color-navy-700: #171717;
+  --color-navy-600: #242424;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+/* ============================================================
+   GLOBAL THEME TOKENS: NIGHT (Black + Gold) & DAY (White + Gold)
+   ============================================================ */
+:root,
+html[data-theme="night"] {
+  --bg-main: #080808;
+  --bg-secondary: #101010;
+  --bg-card: #171717;
+  --bg-gold-soft: rgba(212, 175, 55, 0.12);
+  --gold-primary: #D4AF37;
+  --gold-secondary: #E8D39B;
+  --text-primary: #F5F1E8;
+  --text-secondary: #AAA397;
+  --border-gold: rgba(212, 175, 55, 0.22);
+}
+
+html[data-theme="day"] {
+  --bg-main: #FAF9F6;
+  --bg-secondary: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-gold-soft: #F7F0DE;
+  --gold-primary: #B58A2A;
+  --gold-secondary: #D4AF37;
+  --text-primary: #171717;
+  --text-secondary: #68645C;
+  --border-gold: rgba(181, 138, 42, 0.25);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 280ms ease, color 280ms ease;
+}
+
+body *,
+body *::before,
+body *::after {
+  transition: background-color 260ms ease, border-color 260ms ease, color 220ms ease, box-shadow 260ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  body *,
+  body *::before,
+  body *::after {
+    transition: none !important;
+  }
+}
+
+@media (pointer: fine) {
+  html, body, a, button, input, select, textarea, [role="button"] {
+    cursor: none !important;
+  }
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg-secondary); }
+::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.35); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--gold-primary); }
+
+::selection { background: rgba(212, 175, 55, 0.3); color: var(--text-primary); }
+
+.glass-card {
+  background-color: var(--bg-card);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-gold);
+  border-radius: 1rem;
+}
+
+.gradient-text {
+  background: linear-gradient(to right, var(--gold-secondary), var(--gold-primary));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.input-field {
+  width: 100%;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-gold);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  color: var(--text-primary);
+}
+.input-field::placeholder { color: var(--text-secondary); }
+.input-field:focus {
+  outline: none;
+  border-color: var(--gold-primary);
+  box-shadow: 0 0 0 1px var(--gold-primary);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #D4AF37, #B58A2A);
+  color: #080808;
+  font-weight: 700;
+  padding: 0.625rem 1.5rem;
+  border-radius: 0.75rem;
+}
+.btn-primary:hover {
+  background: linear-gradient(135deg, #E8D39B, #D4AF37);
+  box-shadow: 0 0 20px rgba(212, 175, 55, 0.32);
+}
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ============================================================
+   GLOBAL DAY MODE OVERRIDES (WHITE + GOLD) FOR ALL PAGES
+   ============================================================ */
+html[data-theme="day"] .bg-\[\#080705\],
+html[data-theme="day"] .bg-\[\#080705\]\/80,
+html[data-theme="day"] .bg-\[\#080705\]\/85,
+html[data-theme="day"] .bg-navy-900 {
+  background-color: #FAF9F6 !important;
+}
+
+html[data-theme="day"] .bg-\[\#0F0D09\]\/80,
+html[data-theme="day"] .bg-\[\#110F0A\],
+html[data-theme="day"] .bg-\[\#110F0A\]\/30,
+html[data-theme="day"] .bg-\[\#110F0A\]\/50,
+html[data-theme="day"] .bg-\[\#12100B\],
+html[data-theme="day"] .bg-\[\#12100B\]\/70,
+html[data-theme="day"] .bg-\[\#12100B\]\/90,
+html[data-theme="day"] .bg-\[\#14110B\]\/60,
+html[data-theme="day"] .bg-\[\#14110B\]\/80,
+html[data-theme="day"] .bg-\[\#14110B\]\/40,
+html[data-theme="day"] .bg-surface {
+  background-color: #FFFFFF !important;
+  box-shadow: 0 4px 20px rgba(181, 138, 42, 0.08);
+}
+
+html[data-theme="day"] .bg-\[\#1C1810\],
+html[data-theme="day"] .bg-\[\#1C1810\]\/60,
+html[data-theme="day"] .bg-surface-light,
+html[data-theme="day"] .bg-black\/30,
+html[data-theme="day"] .bg-black\/40,
+html[data-theme="day"] .bg-black\/50 {
+  background-color: #F7F0DE !important;
+}
+
+html[data-theme="day"] .text-white,
+html[data-theme="day"] .text-slate-100,
+html[data-theme="day"] .text-slate-200 {
+  color: #171717 !important;
+}
+
+html[data-theme="day"] .text-slate-300,
+html[data-theme="day"] .text-slate-300\/80 {
+  color: #3D3A34 !important;
+}
+
+html[data-theme="day"] .text-slate-400,
+html[data-theme="day"] .text-slate-500,
+html[data-theme="day"] .text-slate-600 {
+  color: #68645C !important;
+}
+
+html[data-theme="day"] .text-amber-300,
+html[data-theme="day"] .text-amber-400,
+html[data-theme="day"] .text-amber-200 {
+  color: #9A721C !important;
+}
+
+html[data-theme="day"] .border-white\/5,
+html[data-theme="day"] .border-white\/10,
+html[data-theme="day"] .border-amber-500\/10,
+html[data-theme="day"] .border-amber-500\/15,
+html[data-theme="day"] .border-amber-500\/20,
+html[data-theme="day"] .border-amber-500\/25 {
+  border-color: rgba(181, 138, 42, 0.25) !important;
+}
+
+/* Keep solid gold CTA buttons readable in both themes */
+html[data-theme="day"] .bg-amber-400.text-black,
+html[data-theme="day"] .from-amber-400.to-yellow-600.text-black,
+html[data-theme="day"] .from-amber-500.to-yellow-600 {
+  color: #171717 !important;
+}
+
+/* Pulse animation for live indicator */
+@keyframes livePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.6); }
+  50% { box-shadow: 0 0 0 6px rgba(16,185,129,0); }
+}
+.live-pulse {
+  animation: livePulse 2s ease-in-out infinite;
+}
+
+@keyframes slideUp {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up {
+  animation: slideUp 0.3s ease-out;
+}
