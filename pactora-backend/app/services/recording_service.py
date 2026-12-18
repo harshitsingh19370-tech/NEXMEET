@@ -210,7 +210,7 @@ async def sync_recording_from_recall(meeting: Meeting, db: AsyncSession) -> Meet
                     actor_id=meeting.host_user_id,
                     meeting_id=meeting.id,
                     event_type="recording_stored",
-                    metadata={"recording_id": str(rec.id), "size_bytes": size_bytes, "format": "mp4"},
+                    event_metadata={"recording_id": str(rec.id), "size_bytes": size_bytes, "format": "mp4"},
                 ))
             except Exception as e:
                 logger.error(f"Failed to download Recall.ai MP4 for meeting {meeting.id}: {e}")

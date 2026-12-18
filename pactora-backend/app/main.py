@@ -1,6 +1,7 @@
 """
 NAXMEET Backend — FastAPI Main Application
 """
+import os
 from contextlib import asynccontextmanager
 import asyncio
 import uuid
@@ -9,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.database import AsyncSessionLocal, create_tables
+from app.database import ACTIVE_DB_SCHEME, AsyncSessionLocal, create_tables, ping_database
 from app.api import (
     auth_router, user_router, meeting_router, transcript_router,
     chat_router, mom_router, action_router, catchup_router
@@ -50,9 +51,23 @@ mcp_http_app = nexmeet_mcp.streamable_http_app()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("NAXMEET backend starting up...")
-    settings.validate_production_settings()
-    await create_tables()
-    logger.info("Database tables verified.")
+    app.state.config_errors = []
+    try:
+        settings.validate_production_settings()
+    except RuntimeError as cfg_exc:
+        if os.environ.get("VERCEL"):
+            logger.critical(f"Vercel startup configuration error: {cfg_exc}")
+            app.state.config_errors = [str(cfg_exc)]
+        else:
+            raise
+    try:
+        await asyncio.wait_for(create_tables(), timeout=8.0)
+        logger.info("Database tables verified.")
+    except Exception as db_exc:
+        if os.environ.get("VERCEL"):
+            logger.error(f"Database init skipped/deferred on serverless startup: {db_exc}")
+        else:
+            raise
 
     async def _background_startup_mongo_sync():
         try:
@@ -265,24 +280,35 @@ async def root():
 
 
 @app.get("/health")
-async def health():
+async def health(request: Request):
     from app.services.mongo_sync_service import get_local_dead_letter_count, is_mongo_configured, ping_mongo
     from app.services.vachana_service import is_vachana_configured
+
+    db_connected = False
+    try:
+        db_connected = await asyncio.wait_for(ping_database(), timeout=2.5)
+    except Exception:
+        db_connected = False
 
     rl_health = await get_rate_limiter_health()
     mongo_configured = is_mongo_configured()
     mongo_connected = False
     if mongo_configured:
         try:
-            mongo_connected = await asyncio.wait_for(asyncio.to_thread(ping_mongo), timeout=3.0)
+            mongo_connected = await asyncio.wait_for(asyncio.to_thread(ping_mongo), timeout=2.5)
         except Exception:
             mongo_connected = False
 
+    config_errors = getattr(request.app.state, "config_errors", [])
     return {
-        "status": "ok",
+        "status": "ok" if (db_connected and not config_errors) else "degraded",
         "service": "NAXMEET API",
         "version": "2.1.0",
-        "database": {"status": "ok", "source_of_truth": settings.DATABASE_URL.split("://")[0]},
+        "database": {
+            "status": "ok" if db_connected else "unavailable",
+            "connected": db_connected,
+            "source_of_truth": ACTIVE_DB_SCHEME,
+        },
         "mongodb_atlas": {
             "configured": mongo_configured,
             "connected": mongo_connected,
@@ -292,6 +318,8 @@ async def health():
         "speech_provider": {"vachana_configured": is_vachana_configured(), "tts_provider": settings.TTS_PROVIDER},
         "recall_ai_configured": bool((settings.RECALL_API_KEY or "").strip()),
         "rate_limiter": rl_health,
+        "config_valid": len(config_errors) == 0,
+        "config_errors": config_errors,
     }
 
 

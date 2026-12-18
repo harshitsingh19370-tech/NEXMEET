@@ -485,7 +485,7 @@ class AuditEvent(Base):
     meeting_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=True)
     event_type: Mapped[str] = mapped_column(String(100), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    metadata: Mapped[dict] = mapped_column(JSON, default={})
+    event_metadata: Mapped[dict] = mapped_column("metadata", JSON, default={})
 
     meeting: Mapped["Meeting"] = relationship("Meeting", back_populates="audit_events")
 

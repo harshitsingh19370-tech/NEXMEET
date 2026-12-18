@@ -5,19 +5,37 @@ from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 
 _db_url = settings.DATABASE_URL
-if os.environ.get("VERCEL") and ("localhost" in _db_url or "127.0.0.1" in _db_url or not _db_url):
+_is_vercel = bool(os.environ.get("VERCEL"))
+if _is_vercel and (settings.APP_ENV or "").strip().lower() != "production" and (
+    "localhost" in _db_url or "127.0.0.1" in _db_url or not _db_url
+):
     _tmp_db = os.path.join(tempfile.gettempdir(), "nexmeet.db").replace("\\", "/")
     _db_url = f"sqlite+aiosqlite:///{_tmp_db}"
 
 _is_sqlite = _db_url.startswith("sqlite")
+ACTIVE_DB_SCHEME = _db_url.split("://")[0] if "://" in _db_url else "unknown"
 _engine_kwargs = {"echo": settings.APP_ENV == "development"}
 if not _is_sqlite:
-    _engine_kwargs.update({"pool_pre_ping": True, "pool_size": 10, "max_overflow": 20})
+    _engine_kwargs.update({
+        "pool_pre_ping": True,
+        "pool_size": 2 if _is_vercel else 10,
+        "max_overflow": 3 if _is_vercel else 20,
+    })
 
 engine = create_async_engine(
     _db_url,
     **_engine_kwargs,
 )
+
+
+async def ping_database() -> bool:
+    from sqlalchemy import text
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,

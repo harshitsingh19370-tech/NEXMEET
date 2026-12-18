@@ -112,7 +112,7 @@ class MeetingService:
             actor_id=host_id,
             meeting_id=meeting.id,
             event_type="meeting_created",
-            metadata={
+            event_metadata={
                 "provider": provider,
                 "url": data.meeting_url,
                 "workspace_id": str(workspace_id) if workspace_id else None,

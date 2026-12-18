@@ -122,7 +122,7 @@ async def update_whitelist_mode(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="ip_whitelist_mode_changed",
-        metadata={"old_mode": old_mode, "new_mode": new_mode},
+        event_metadata={"old_mode": old_mode, "new_mode": new_mode},
     ))
     await db.commit()
     await db.refresh(cfg)
@@ -155,7 +155,7 @@ async def add_whitelist_entry(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="ip_whitelist_added",
-        metadata={"cidr_or_ip": canonical, "description": entry.description, "is_enabled": entry.is_enabled},
+        event_metadata={"cidr_or_ip": canonical, "description": entry.description, "is_enabled": entry.is_enabled},
     ))
     await db.commit()
     await db.refresh(entry)
@@ -195,7 +195,7 @@ async def update_whitelist_entry(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="ip_whitelist_updated",
-        metadata={"entry_id": str(entry.id), "cidr_or_ip": entry.cidr_or_ip, "is_enabled": entry.is_enabled},
+        event_metadata={"entry_id": str(entry.id), "cidr_or_ip": entry.cidr_or_ip, "is_enabled": entry.is_enabled},
     ))
     await db.commit()
     await db.refresh(entry)
@@ -230,7 +230,7 @@ async def delete_whitelist_entry(
     db.add(AuditEvent(
         actor_id=current_user.id,
         event_type="ip_whitelist_deleted",
-        metadata={"entry_id": str(entry.id), "cidr_or_ip": cidr},
+        event_metadata={"entry_id": str(entry.id), "cidr_or_ip": cidr},
     ))
     await db.delete(entry)
     await db.commit()
@@ -255,7 +255,7 @@ async def list_blocked_attempts(
     by_endpoint: Counter = Counter()
     items = []
     for ev in events:
-        meta = ev.metadata or {}
+        meta = ev.event_metadata or {}
         ep = meta.get("endpoint", "unknown")
         by_endpoint[ep] += 1
         items.append({
