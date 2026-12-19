@@ -1,8 +1,14 @@
 import axios from 'axios';
 
 const normalizeBaseUrl = (url: string | undefined, fallback: string) => {
-  const trimmed = (url ?? '').trim().replace(/\/+$/, '');
-  return trimmed || fallback;
+  let cleaned = (url ?? '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (!cleaned) return fallback;
+  if (/^https?\/\//i.test(cleaned)) {
+    cleaned = cleaned.replace(/^(https?)\/\//i, '$1://');
+  } else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned)) {
+    cleaned = fallback.startsWith('ws') ? `wss://${cleaned}` : `https://${cleaned}`;
+  }
+  return cleaned.replace(/\/+$/, '');
 };
 
 const BASE_URL = normalizeBaseUrl(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:8000');
